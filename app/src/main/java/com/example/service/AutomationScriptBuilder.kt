@@ -3616,6 +3616,159 @@ true;
     return false;
   }
 
+  function findNextUnfilledFieldInDom() {
+    var candidates = Array.from(document.querySelectorAll('input, select, textarea, [contenteditable="true"]'));
+    for (var i = 0; i < candidates.length; i++) {
+      var el = candidates[i];
+      if (!el || el.disabled || el.readOnly) continue;
+      if (isHoneypot(el)) continue;
+      var tag = String(el.tagName || '').toUpperCase();
+      var type = String(el.type || 'text').toLowerCase();
+      if (tag === 'INPUT' && ['hidden', 'submit', 'button', 'reset', 'file', 'image', 'range', 'color', 'checkbox', 'radio'].indexOf(type) !== -1) continue;
+      var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      if (!rect || rect.width < 12 || rect.height < 10) continue;
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') < 0.05)) continue;
+
+      if (tag === 'SELECT') {
+        if (!el.value || String(el.value).trim() === '' || el.selectedIndex <= 0) return el;
+      } else if (el.isContentEditable && tag !== 'INPUT' && tag !== 'TEXTAREA') {
+        if (!String(el.textContent || '').trim()) return el;
+      } else {
+        if (!String(el.value || '').trim()) return el;
+      }
+    }
+    return null;
+  }
+
+  function findRequiredActionButtonInDom() {
+    var buttons = Array.from(document.querySelectorAll('button, input[type=submit], input[type=button], a[role=button], a.btn, a.button, div[role=button], [class*="btn"], [class*="submit"], [class*="cta"], [id*="submit"], [id*="continue"], [class*="continue"], [class*="next"]'));
+    var keywords = [
+      'continue', 'next', 'submit', 'claim', 'enter', 'get started', 'proceed', 'start', 'join',
+      'sign up', 'agree', 'yes', 'participate', 'finish', 'go', 'win', 'reward', 'next question',
+      'claim reward', 'confirm', 'verify', 'check', 'accept', 'ok', 'got it', 'unlock', 'send',
+      'tap here', 'click here', 'get my', 'claim now', 'start now', 'start quiz', 'start survey',
+      'متابعة', 'التالي', 'إرسال', 'تأكيد', 'ابدأ', 'موافق', 'اشترك', 'استمر', 'احصل', 'تحقق', 'تفعيل'
+    ];
+    var negativeKeywords = ['no thanks', 'no, thanks', 'cancel', 'decline', 'back', 'previous', 'log out', 'sign out', 'unsubscribe', 'privacy', 'terms'];
+    for (var k = 0; k < buttons.length; k++) {
+      var btn = buttons[k];
+      if (!btn || btn.disabled) continue;
+      var rect = btn.getBoundingClientRect ? btn.getBoundingClientRect() : null;
+      if (!rect || rect.width < 16 || rect.height < 14) continue;
+      var style = window.getComputedStyle ? window.getComputedStyle(btn) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') < 0.05)) continue;
+      var txt = ((btn.innerText || btn.textContent || '') + ' ' + (btn.value || '') + ' ' + (btn.getAttribute('aria-label') || '') + ' ' + (btn.id || '') + ' ' + (btn.className || '')).toLowerCase().trim();
+      if (negativeKeywords.some(function(nk) { return txt.indexOf(nk) !== -1; })) continue;
+      if (keywords.some(function(kw) { return txt.indexOf(kw) !== -1; })) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
+  function smartScrollSeekTargets() {
+    try {
+      var now = Date.now();
+      var href = window.location.href || '';
+      if (!window._cpaSeekState || window._cpaSeekState.url !== href) {
+        window._cpaSeekState = {
+          url: href,
+          direction: 'down',
+          sweeps: 0,
+          lastScrollAt: 0,
+          foundTarget: false
+        };
+      }
+      var st = window._cpaSeekState;
+      if (st.lastScrollAt && (now - st.lastScrollAt < 1300)) return false;
+
+      // 1. Direct Lock: if an unfilled required field exists anywhere in DOM, scroll intelligently right to it
+      var nextField = findNextUnfilledFieldInDom();
+      if (nextField) {
+        if (!isElementInViewport(nextField)) {
+          st.lastScrollAt = now;
+          st.foundTarget = true;
+          smartHumanScrollTo(nextField);
+          reportHumanAction('🎯 تم رصد الحقل المطلوب — التمرير الذكي نحوه حتى يظهر بوضوح...');
+          return true;
+        }
+        return false;
+      }
+
+      // 2. Direct Lock: if the required action button exists anywhere in DOM, scroll right to it
+      var nextBtn = findRequiredActionButtonInDom();
+      if (nextBtn) {
+        if (!isElementInViewport(nextBtn)) {
+          st.lastScrollAt = now;
+          st.foundTarget = true;
+          smartHumanScrollTo(nextBtn);
+          reportHumanAction('🎯 تم رصد الزر المطلوب — التمرير الذكي نحوه لتنفيذ الإجراء...');
+          return true;
+        }
+        return false;
+      }
+
+      // 3. Intelligent Sweep Search: neither target visible yet -> scan down, then back up until found
+      if (st.sweeps >= 2) return false;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      var docHeight = Math.max(
+        document.body ? document.body.scrollHeight : 0,
+        document.documentElement ? document.documentElement.scrollHeight : 0
+      );
+      var maxScroll = Math.max(0, docHeight - vh);
+      var scrollTarget = null;
+
+      // Support nested scrollable containers if window cannot scroll
+      if (maxScroll < 40) {
+        var containers = Array.from(document.querySelectorAll('main, section, div, article'));
+        for (var c = 0; c < containers.length; c++) {
+          var el = containers[c];
+          var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+          if (cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 80) {
+            scrollTarget = el;
+            maxScroll = el.scrollHeight - el.clientHeight;
+            vh = el.clientHeight;
+            break;
+          }
+        }
+        if (!scrollTarget || maxScroll < 40) return false;
+      }
+
+      var curY = scrollTarget ? scrollTarget.scrollTop : window.scrollY;
+      var stepPx = Math.max(220, Math.floor(vh * 0.68));
+      var nextY = st.direction === 'down'
+        ? Math.min(maxScroll, curY + stepPx)
+        : Math.max(0, curY - stepPx);
+
+      st.lastScrollAt = now;
+      if (scrollTarget) {
+        try { scrollTarget.scrollTo({ top: nextY, behavior: 'smooth' }); } catch(_) { scrollTarget.scrollTop = nextY; }
+        try { scrollTarget.dispatchEvent(new Event('scroll', { bubbles: true })); } catch(_) {}
+      } else {
+        try { window.dispatchEvent(new WheelEvent('wheel', { deltaY: nextY - curY, bubbles: true, cancelable: true })); } catch(_) {}
+        try { window.scrollTo({ top: nextY, behavior: 'smooth' }); } catch(_) { window.scrollTo(0, nextY); }
+        try { window.dispatchEvent(new Event('scroll', { bubbles: true })); } catch(_) {}
+      }
+
+      if (st.direction === 'down' && nextY >= maxScroll - 24) {
+        st.direction = 'up';
+        st.sweeps++;
+        reportHumanAction('🔎 وصل التمرير لأسفل الصفحة — إعادة الفحص صعوداً للعثور على الحقول والزر المطلوب...');
+      } else if (st.direction === 'up' && nextY <= 24) {
+        st.direction = 'down';
+        st.sweeps++;
+        reportHumanAction('🔎 استمرار المسح الذكي نزولاً بحثاً عن الحقول أو الزر المطلوب...');
+      } else {
+        var arrow = st.direction === 'down' ? '↓' : '↑';
+        reportHumanAction('🧭 تمرير ذكي ' + arrow + ' للبحث عن الحقول والزر المطلوبين في الصفحة...');
+      }
+      return true;
+    } catch(e) {
+      return false;
+    }
+  }
+
   function handleSkipUpsells() {
     // 1. Close intrusive modals or promotional popups if blocking
     try {
@@ -4051,12 +4204,27 @@ true;
         }
       }, submitWaitMs);
     } else if (!buttonSurveyHandled) {
+      // First check if an unfilled field exists off-screen -> smart scroll to seek & fill it!
+      var offscreenField = findNextUnfilledFieldInDom();
+      if (offscreenField && !isElementInViewport(offscreenField)) {
+        smartHumanScrollTo(offscreenField);
+        reportHumanAction('🎯 البحث الذكي: التمرير نحو حقل مطلوب خارج الشاشة...');
+        return;
+      }
+
       // Check if all visible non-honeypot fields are filled (or if this is a pre-lander / single CTA step with 0 inputs)
       var rawInputs = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=checkbox]):not([type=radio]), textarea'));
       var visibleInputs = rawInputs.filter(function(i) { return !isHoneypot(i); });
       var allFilled = visibleInputs.length === 0 || visibleInputs.every(function(i) { return i.value && i.value.trim().length > 0; });
       if (allFilled) {
-        findAndClickSubmit();
+        var clicked = findAndClickSubmit();
+        if (!clicked) {
+          // Intelligent continuous seek-scroll: after scrolling down, keep scanning down/up until fields or action button are found
+          smartScrollSeekTargets();
+        }
+      } else {
+        // Some fields exist but weren't filled yet — keep seeking until visible & focused
+        smartScrollSeekTargets();
       }
     }
   };
@@ -4135,29 +4303,60 @@ true;
       } catch(e) {}
       if (++mouseMoves >= 4) clearInterval(mouseTimer);
     }, 700 + Math.floor(Math.random() * 600));
-    // 2. Reading scroll: gradual down with pauses, occasional look-back
+    // 2. Reading scroll: gradual down with pauses, then intelligent seek to required field or CTA button
+    function locateRequiredTargetAfterScroll() {
+      try {
+        var field = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea'))
+          .find(function(el) {
+            if (!el || el.disabled || el.readOnly) return false;
+            var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+            return r && r.width > 12 && r.height > 10 && (!el.value || !String(el.value).trim());
+          });
+        var target = field || Array.from(document.querySelectorAll('button:not([disabled]), input[type=submit], a.btn, a.button, [class*="cta"], [role="button"]'))
+          .find(function(b) {
+            var r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+            if (!r || r.width < 16 || r.height < 14) return false;
+            var t = String(b.innerText || b.value || b.getAttribute('aria-label') || '').toLowerCase();
+            return /(continue|next|submit|claim|start|verify|confirm|get started|متابعة|التالي|إرسال|تأكيد|تحقق)/.test(t);
+          });
+        if (target && typeof target.scrollIntoView === 'function') {
+          target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          try {
+            var tr = target.getBoundingClientRect();
+            target.dispatchEvent(new MouseEvent('mouseover', { clientX: tr.left + tr.width/2, clientY: tr.top + tr.height/2, bubbles: true }));
+          } catch(_) {}
+          return true;
+        }
+      } catch(e) {}
+      return false;
+    }
+
     function doScroll() {
-      if (i >= steps) { window.__cpa_aware_sim_running = false; return; }
-      var amt = 120 + Math.floor(Math.random() * 220);
+      if (i >= steps) {
+        // After reading down, intelligently seek back/forward until required field or button is centered
+        var found = locateRequiredTargetAfterScroll();
+        if (!found && window.scrollY > 200) {
+          try { window.scrollTo({ top: 0, behavior: 'smooth' }); } catch(e) { window.scrollTo(0, 0); }
+          setTimeout(function() { locateRequiredTargetAfterScroll(); }, 650);
+        }
+        window.__cpa_aware_sim_running = false;
+        return;
+      }
+      var amt = 150 + Math.floor(Math.random() * 220);
       try { window.scrollBy({ top: amt, behavior: 'smooth' }); } catch(e) { window.scrollBy(0, amt); }
       i++;
-      var pause = 900 + Math.floor(Math.random() * 1600);
+      // Stop exploratory downward scroll early if a visible unfilled field enters view
+      var pause = 850 + Math.floor(Math.random() * 1400);
       setTimeout(function() {
+        if (locateRequiredTargetAfterScroll() && i >= 2) {
+          window.__cpa_aware_sim_running = false;
+          return;
+        }
         if (Math.random() < 0.25) { try { window.scrollBy({ top: -60, behavior: 'smooth' }); } catch(e){} }
-        setTimeout(doScroll, 500);
+        setTimeout(doScroll, 480);
       }, pause);
     }
     setTimeout(doScroll, 600);
-    // 3. Hover primary CTA without clicking (awareness signal)
-    setTimeout(function() {
-      try {
-        var cta = document.querySelector('button:not([disabled]), a.btn, [class*="cta"]');
-        if (cta && cta.offsetParent !== null) {
-          var r = cta.getBoundingClientRect();
-          cta.dispatchEvent(new MouseEvent('mouseover', { clientX: r.left + r.width/2, clientY: r.top + 10, bubbles: true }));
-        }
-      } catch(e) {}
-    }, 1500);
     return 'started';
   } catch(e) { return 'err:' + e.message; }
 })();
@@ -5995,13 +6194,35 @@ true;
       } catch(e) {}
 
       var remainingSec = Math.max(1, Math.ceil((maxDurationMs - elapsed) / 1000));
-      if (stepIndex % 2 === 1) {
-        reportNewTabHumanStatus('📜 تمرير بشري تدريجي وتتبع بصري لصفحة العرض (متبقي ' + remainingSec + ' ثانية)...');
+      var foundOfferField = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]), select, textarea'))
+        .find(function(el) {
+          if (!el || el.disabled || el.readOnly) return false;
+          var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          return r && r.width > 12 && r.height > 10 && (!el.value || !String(el.value).trim());
+        });
+      var foundOfferBtn = Array.from(document.querySelectorAll('button:not([disabled]), input[type=submit], a.btn, [class*="cta"]'))
+        .find(function(b) {
+          var r = b.getBoundingClientRect ? b.getBoundingClientRect() : null;
+          if (!r || r.width < 16 || r.height < 14) return false;
+          var t = String(b.innerText || b.value || '').toLowerCase();
+          return /(continue|next|submit|claim|start|verify|confirm|متابعة|التالي|إرسال|تأكيد)/.test(t);
+        });
+
+      if (stepIndex >= 2 && (foundOfferField || foundOfferBtn)) {
+        var focusTarget = foundOfferField || foundOfferBtn;
+        try { focusTarget.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+        reportNewTabHumanStatus('🎯 تم تحديد ' + (foundOfferField ? 'الحقول المطلوبة' : 'الزر المطلوب') + ' والتمركز نحوها بذكاء (متبقي ' + remainingSec + ' ثانية)...');
+      } else if (stepIndex % 2 === 1) {
+        reportNewTabHumanStatus('📜 تمرير بشري ذكي بحثاً عن الحقول والزر المطلوبين (متبقي ' + remainingSec + ' ثانية)...');
       } else {
         reportNewTabHumanStatus('🧠 فحص بصري لحقول النموذج والأسئلة بمعايير بشرية (متبقي ' + remainingSec + ' ثانية)...');
       }
 
-      if (Math.random() < 0.25) {
+      var atBottom = (window.scrollY + (window.innerHeight || 720)) >= (document.documentElement.scrollHeight - 30);
+      if (atBottom && !foundOfferField && !foundOfferBtn) {
+        // Reached bottom without seeing targets yet -> scan smartly back up
+        window.scrollBy({ top: -Math.floor((window.innerHeight || 640) * 0.65), behavior: 'smooth' });
+      } else if (Math.random() < 0.25) {
         setTimeout(function() {
           window.scrollBy({ top: -Math.floor(Math.random() * 85 + 25), behavior: 'smooth' });
         }, 420);
@@ -6020,6 +6241,10 @@ true;
         return m.toLowerCase().includes('zip') || m.toLowerCase().includes('postal');
       });
       var radios = document.querySelectorAll('input[type=radio], input[type=checkbox]');
+
+      if (emailField && typeof emailField.scrollIntoView === 'function') {
+        try { emailField.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+      }
 
       var details = 'تصفح بشري مكتمل (${duration}s)';
       if (emailField) details += ' • رصد حقل إيميل';

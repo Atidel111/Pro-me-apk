@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import com.example.data.model.AppSettings
 import com.example.data.model.GeneratedIdentity
 import com.example.service.AutomationScriptBuilder
 import com.example.service.TempMailDomain
@@ -19,6 +20,7 @@ import com.example.service.TempMailService
 import com.example.service.TempMailUiState
 import com.example.ui.ScreenTab
 import com.example.ui.components.MainNavigation
+import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TempMailScreen
 import com.example.ui.theme.MyApplicationTheme
 import org.junit.Assert.assertEquals
@@ -216,5 +218,47 @@ class TempMailAndSmartFillTest {
         composeRule.onNodeWithTag("nav_tab_temp_mail").performScrollTo().performClick()
         assertEquals(ScreenTab.TEMP_MAIL, selected)
         composeRule.onNodeWithText("3").assertIsDisplayed()
+    }
+
+    @Test
+    fun settingsScreen_emailSourceModeSelector_updatesSettings() {
+        var saved = AppSettings()
+        assertEquals("pool", saved.emailSourceMode)
+
+        composeRule.setContent {
+            MyApplicationTheme {
+                SettingsScreen(
+                    currentSettings = saved,
+                    onSaveSettings = { saved = it },
+                    onTestCpa = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("settings_list")
+            .performScrollToNode(hasTestTag("email_source_temp_mail"))
+        composeRule.onNodeWithTag("email_source_temp_mail").performClick()
+        assertEquals("temp_mail", saved.emailSourceMode)
+
+        composeRule.onNodeWithTag("email_source_random").performClick()
+        assertEquals("random", saved.emailSourceMode)
+
+        composeRule.onNodeWithTag("email_source_pool").performClick()
+        assertEquals("pool", saved.emailSourceMode)
+    }
+
+    @Test
+    fun smartScrollSeek_scansDownAndBackUpForRequiredFieldsAndButtons() {
+        val js = AutomationScriptBuilder.buildSmartFormFillScript(
+            identity = GeneratedIdentity(firstName = "Sara", lastName = "Ali", email = "sara.ali@mail.tm")
+        )
+        assertTrue(js.contains("function findNextUnfilledFieldInDom()"))
+        assertTrue(js.contains("function findRequiredActionButtonInDom()"))
+        assertTrue(js.contains("function smartScrollSeekTargets()"))
+        assertTrue(js.contains("st.direction = 'up'"))
+        assertTrue(js.contains("st.direction = 'down'"))
+
+        val awareJs = AutomationScriptBuilder.buildAwareHumanSimulationScript()
+        assertTrue(awareJs.contains("function locateRequiredTargetAfterScroll()"))
     }
 }

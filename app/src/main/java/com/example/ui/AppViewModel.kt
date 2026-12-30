@@ -2301,11 +2301,112 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun regenerateIdentity() {
         viewModelScope.launch(Dispatchers.Default) {
-            val newIdent = IdentityService.generateIdentity(_extractedInfo.value.countryCode)
+            val baseIdent = IdentityService.generateIdentity(_extractedInfo.value.countryCode)
+            val (resolvedEmail, usedSource) = resolveEmailForIdentity(
+                firstName = baseIdent.firstName,
+                lastName = baseIdent.lastName,
+                consumePoolEmail = false,
+                taskName = ""
+            )
+            val newIdent = if (!resolvedEmail.isNullOrBlank()) baseIdent.copy(email = resolvedEmail) else baseIdent
             val factsJson = IdentityService.buildPersonaFactsJson(newIdent)
             _identity.value = newIdent
             _automationState.update { it.copy(personaFactsJson = factsJson) }
-            addLog("info", "Generated coherent identity & persona facts: ${newIdent.fullName} (${newIdent.email})")
+            addLog("info", "Generated coherent identity [$usedSource]: ${newIdent.fullName} (${newIdent.email})")
+        }
+    }
+
+    private suspend fun resolveEmailForIdentity(
+        firstName: String,
+        lastName: String,
+        consumePoolEmail: Boolean,
+        taskName: String
+    ): Pair<String?, String> {
+        val mode = _settings.value.emailSourceMode.ifBlank { "pool" }
+        val effectiveChoice = when (mode) {
+            "temp_mail" -> "temp_mail"
+            "random" -> if (kotlin.random.Random.nextBoolean()) "temp_mail" else "pool"
+            else -> "pool"
+        }
+
+        suspend fun pickPoolEmail(): String? {
+            return try {
+                val poolEmail = emailDao.getNextEmail()
+                if (poolEmail != null) {
+                    if (consumePoolEmail) {
+                        emailDao.deleteEmail(poolEmail)
+                    }
+                    addLog("info", "📧 [مصدر الإيميل: القائمة]: استخدام ${poolEmail.email}", taskName)
+                    poolEmail.email
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        suspend fun createTempMailInboxEmail(): String? {
+            return try {
+                var domain = _tempMailState.value.selectedDomain
+                if (domain == null) {
+                    val discovered = kotlinx.coroutines.withTimeoutOrNull(8_000L) {
+                        TempMailService.fetchAvailableDomains().getOrNull()
+                    }.orEmpty()
+                    val available = discovered.ifEmpty { TempMailService.KNOWN_FREE_DOMAINS_FALLBACK }
+                    domain = available.firstOrNull()
+                    _tempMailState.update { it.copy(domains = available, selectedDomain = domain) }
+                }
+                val targetDomain = domain ?: return null
+                val created = kotlinx.coroutines.withTimeoutOrNull(12_000L) {
+                    TempMailService.createInbox(firstName, lastName, targetDomain).getOrNull()
+                }
+                if (created != null) {
+                    handledOtpCodes.clear()
+                    handledActivationUrls.clear()
+                    _tempMailState.update {
+                        it.copy(
+                            activeInbox = created,
+                            messages = emptyList(),
+                            lastFilledCode = null,
+                            lastActivatedUrl = null,
+                            statusMessage = "تم إنشاء بريد مؤقت تلقائياً (${mode}): ${created.address}",
+                            errorMessage = null
+                        )
+                    }
+                    startOrStopTempMailPolling()
+                    addLog("success", "📧 [مصدر الإيميل: مؤقت]: تم إنشاء ${created.address} عبر ${created.provider.displayName} وتفعيل المراقبة.", taskName)
+                    created.address
+                } else {
+                    null
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        return if (effectiveChoice == "temp_mail") {
+            val temp = createTempMailInboxEmail()
+            if (temp != null) {
+                temp to if (mode == "random") "random→temp_mail" else "temp_mail"
+            } else {
+                addLog("warning", "⚠️ [بريد مؤقت]: تعذر إنشاء بريد مؤقت الآن — التحويل الاحتياطي إلى قائمة الإيميلات أو التوليد الذكي.", taskName)
+                val fallbackPool = pickPoolEmail()
+                fallbackPool to if (fallbackPool != null) "fallback→pool" else "generated"
+            }
+        } else {
+            val pooled = pickPoolEmail()
+            if (pooled != null) {
+                pooled to if (mode == "random") "random→pool" else "pool"
+            } else {
+                if (mode == "random") {
+                    val tempFallback = createTempMailInboxEmail()
+                    tempFallback to if (tempFallback != null) "random→temp_mail" else "generated"
+                } else {
+                    addLog("warning", "⚠️ قائمة الإيميلات فارغة — سيتم توليد بريد متناسق تلقائياً.", taskName)
+                    null to "generated"
+                }
+            }
         }
     }
 
@@ -2441,7 +2542,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             surveillanceBlocking = prefs.getBoolean("surveillanceBlocking", true),
             xhrCorrection = prefs.getBoolean("xhrCorrection", true),
             skipConvertedTasks = prefs.getBoolean("skipConvertedTasks", false),
-            aiAutoFix = prefs.getBoolean("aiAutoFix", false)
+            aiAutoFix = prefs.getBoolean("aiAutoFix", false),
+            emailSourceMode = (prefs.getString("emailSourceMode", "pool") ?: "pool").takeIf {
+                it == "pool" || it == "temp_mail" || it == "random"
+            } ?: "pool"
         )
     }
 
@@ -2490,6 +2594,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             putBoolean("xhrCorrection", s.xhrCorrection)
             putBoolean("skipConvertedTasks", s.skipConvertedTasks)
             putBoolean("aiAutoFix", s.aiAutoFix)
+            putString("emailSourceMode", s.emailSourceMode)
             apply()
         }
     }
@@ -3094,7 +3199,11 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
             // P0 pre-flight: warn but auto-heal (never block START)
             try {
-                val emailsCount = emailDao.getNextEmail()?.let { 1 } ?: 0
+                val emailsCount = if (_settings.value.emailSourceMode == "pool") {
+                    emailDao.getNextEmail()?.let { 1 } ?: 0
+                } else {
+                    1 // Temp Mail / Random mode can auto-provision inbox dynamically
+                }
                 val clicksCount = offerClickDao.getEnabledClickItemsList().size
                 val preflight = validatePreflight(tasksToRun.size, emailsCount, clicksCount)
                 preflight.forEach { addLog("warning", "🧪 [فحص ما قبل التشغيل]: $it") }
@@ -3618,13 +3727,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 phaseDetail = "توليد معلومات وهوية جديدة بالكامل..."
             )
         }
-        val poolEmail = emailDao.getNextEmail()
-        if (poolEmail != null) {
-            emailDao.deleteEmail(poolEmail)
-            addLog("info", "Used email from pool: ${poolEmail.email}", task.name)
-        }
-        val identityData = IdentityService.generateIdentity(geo.countryCode, poolEmail?.email)
+        val baseIdentity = IdentityService.generateIdentity(geo.countryCode)
+        val (resolvedEmail, emailSourceUsed) = resolveEmailForIdentity(
+            firstName = baseIdentity.firstName,
+            lastName = baseIdentity.lastName,
+            consumePoolEmail = true,
+            taskName = task.name
+        )
+        val identityData = if (!resolvedEmail.isNullOrBlank()) baseIdentity.copy(email = resolvedEmail) else baseIdentity
         _identity.value = identityData
+        addLog("info", "📧 مصدر البريد المستخدم: $emailSourceUsed (${identityData.email})", task.name)
         // Expert: persona consistency guard (city-zip-phone-age-gender must agree)
         val consistencyIssues = SmartAutomationBrain.personaConsistencyReport(
             identityData.firstName, identityData.gender, identityData.birthDate,

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -140,6 +142,10 @@ fun SettingsScreen(
         mutableStateOf(currentSettings.humanScrollAndGazeSimulation)
     }
 
+    var emailSourceMode by remember(currentSettings.emailSourceMode) {
+        mutableStateOf(currentSettings.emailSourceMode)
+    }
+
     var isTestingCpa by remember { mutableStateOf(false) }
     var cpaTestResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -251,6 +257,79 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Email Source Mode Selector Card
+        item {
+            SettingsCard(title = "EMAIL SOURCE MODE • مصدر الإيميل", icon = Icons.Default.Email) {
+                Text(
+                    text = "اختر كيفية توفير البريد الإلكتروني تلقائياً عند تنفيذ المهام أو توليد الهوية الجديدة:",
+                    color = CpaTextMuted,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val emailOptions = listOf(
+                    Triple("pool", "من القائمة", "Email Pool"),
+                    Triple("temp_mail", "إيميل مؤقت", "Temp Mail + OTP"),
+                    Triple("random", "عشوائي", "قائمة أو مؤقت")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    emailOptions.forEach { (modeVal, titleAr, subText) ->
+                        val isSel = emailSourceMode == modeVal
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 52.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isSel) CpaPrimaryDim else CpaCardElevated)
+                                .border(
+                                    width = if (isSel) 1.3.dp else 0.8.dp,
+                                    color = if (isSel) CpaPrimary else CpaBorder,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable {
+                                    emailSourceMode = modeVal
+                                    onSaveSettings(currentSettings.copy(emailSourceMode = modeVal))
+                                }
+                                .padding(horizontal = 6.dp, vertical = 10.dp)
+                                .testTag("email_source_$modeVal"),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = titleAr,
+                                color = if (isSel) CpaPrimary else CpaText,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = subText,
+                                color = if (isSel) CpaPrimary.copy(alpha = 0.85f) else CpaTextDim,
+                                fontSize = 9.sp
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                val modeDesc = when (emailSourceMode) {
+                    "temp_mail" -> "ينشئ بريداً مؤقتاً احترافياً باسم ولقب الهوية الحالية، مع مراقبة وتفعيل الروابط وملء كود OTP تلقائياً."
+                    "random" -> "يختار عشوائياً في كل مهمة بين بريد من قائمة الإيميلات أو إنشاء بريد مؤقت تلقائي مع تفعيل وOTP."
+                    else -> "يستخدم الإيميلات المحفوظة في قائمة الإيميلات بالترتيب (مع توليد بريد بديل إن فرغت القائمة)."
+                }
+                Text(
+                    text = modeDesc,
+                    color = if (emailSourceMode == "temp_mail") CpaSuccess else CpaTextDim,
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
             }
         }
 
@@ -1014,7 +1093,8 @@ fun SettingsScreen(
                         humanTypingSimulation = humanTypingSimulation,
                         humanPointerAndTouchPaths = humanPointerAndTouchPaths,
                         humanReadingPauseBeforeAction = humanReadingPauseBeforeAction,
-                        humanScrollAndGazeSimulation = humanScrollAndGazeSimulation
+                        humanScrollAndGazeSimulation = humanScrollAndGazeSimulation,
+                        emailSourceMode = emailSourceMode
                     )
                     onSaveSettings(updated)
                     Toast.makeText(context, "Settings saved successfully", Toast.LENGTH_SHORT).show()
