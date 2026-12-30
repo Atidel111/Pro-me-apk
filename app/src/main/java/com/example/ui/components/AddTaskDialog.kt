@@ -150,7 +150,7 @@ fun AddTaskDialog(
                         fontFamily = FontFamily.Monospace,
                         letterSpacing = 0.5.sp
                     )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(28.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close", tint = CpaTextMuted)
                     }
                 }

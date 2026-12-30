@@ -215,17 +215,13 @@ fun ClickScreen(
                         }
 
                         IconButton(
-                            onClick = onResetDefaults,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(CpaCardElevated)
+                            onClick = onResetDefaults
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = "Reset Defaults",
                                 tint = CpaTextMuted,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -1309,71 +1305,51 @@ private fun ClickItemCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Ordering arrows
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     IconButton(
                         onClick = onMoveUp,
-                        enabled = !isFirst,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(CpaCardElevated)
+                        enabled = !isFirst
                     ) {
                         Icon(
                             imageVector = Icons.Default.ArrowUpward,
                             contentDescription = "Move Up",
                             tint = if (!isFirst) CpaText else CpaTextMuted.copy(alpha = 0.3f),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
                     IconButton(
                         onClick = onMoveDown,
-                        enabled = !isLast,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(CpaCardElevated)
+                        enabled = !isLast
                     ) {
                         Icon(
                             imageVector = Icons.Default.ArrowDownward,
                             contentDescription = "Move Down",
                             tint = if (!isLast) CpaText else CpaTextMuted.copy(alpha = 0.3f),
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
                 // Action buttons
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     // Edit
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(CpaCardElevated)
-                    ) {
+                    IconButton(onClick = onEdit) {
                         Icon(
                             imageVector = Icons.Default.Edit,
                             contentDescription = "Edit",
                             tint = CpaTextMuted,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
                     // Delete
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(CpaCardElevated)
-                    ) {
+                    IconButton(onClick = onDelete) {
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "Delete",
                             tint = CpaError,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

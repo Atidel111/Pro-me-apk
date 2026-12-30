@@ -22,7 +22,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Api
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Router
@@ -76,18 +80,25 @@ fun SettingsScreen(
     currentSettings: AppSettings,
     onSaveSettings: (AppSettings) -> Unit,
     onTestCpa: ((Boolean, String) -> Unit) -> Unit,
+    cloudUserEmail: String = "",
+    cloudUserName: String = "",
+    cloudSummaryState: com.example.ui.CloudUiState<com.example.ui.CloudSummaryCounts>? = null,
+    cloudSyncAction: com.example.ui.CloudSyncActionStatus? = null,
+    onCloudBackup: (() -> Unit)? = null,
+    onCloudRestore: (() -> Unit)? = null,
+    onSignOut: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
 
-    var waitBetweenTasksStr by remember { mutableStateOf(currentSettings.waitBetweenTasks.toString()) }
-    var cycleIntervalMinStr by remember { mutableStateOf(currentSettings.cycleIntervalMinSec.toString()) }
-    var cycleIntervalMaxStr by remember { mutableStateOf(currentSettings.cycleIntervalMaxSec.toString()) }
-    var cpaUserId by remember { mutableStateOf(currentSettings.cpaUserId) }
-    var cpaApiKey by remember { mutableStateOf(currentSettings.cpaApiKey) }
+    var waitBetweenTasksStr by remember(currentSettings.waitBetweenTasks) { mutableStateOf(currentSettings.waitBetweenTasks.toString()) }
+    var cycleIntervalMinStr by remember(currentSettings.cycleIntervalMinSec) { mutableStateOf(currentSettings.cycleIntervalMinSec.toString()) }
+    var cycleIntervalMaxStr by remember(currentSettings.cycleIntervalMaxSec) { mutableStateOf(currentSettings.cycleIntervalMaxSec.toString()) }
+    var cpaUserId by remember(currentSettings.cpaUserId) { mutableStateOf(currentSettings.cpaUserId) }
+    var cpaApiKey by remember(currentSettings.cpaApiKey) { mutableStateOf(currentSettings.cpaApiKey) }
 
-    var captchaProvider by remember { mutableStateOf(currentSettings.captchaProvider) }
-    var captchaApiKey by remember { mutableStateOf(currentSettings.captchaApiKey) }
+    var captchaProvider by remember(currentSettings.captchaProvider) { mutableStateOf(currentSettings.captchaProvider) }
+    var captchaApiKey by remember(currentSettings.captchaApiKey) { mutableStateOf(currentSettings.captchaApiKey) }
 
     var proxyAutoRotate by remember(currentSettings.proxyAutoRotate) { mutableStateOf(currentSettings.proxyAutoRotate) }
     var webrtcMode by remember(currentSettings.webrtcMode, currentSettings.disableWebRtc) {
@@ -99,9 +110,9 @@ fun SettingsScreen(
     var webrtcCustomIp by remember(currentSettings.webrtcCustomIp) { mutableStateOf(currentSettings.webrtcCustomIp) }
     var forceProxyDns by remember(currentSettings.forceProxyDns) { mutableStateOf(currentSettings.forceProxyDns) }
 
-    var cpaLockerAutoTrigger by remember { mutableStateOf(currentSettings.cpaLockerAutoTrigger) }
-    var cpaLockerDefaultId by remember { mutableStateOf(currentSettings.cpaLockerDefaultId) }
-    var cpaLockerAutoInjectIfMissing by remember { mutableStateOf(currentSettings.cpaLockerAutoInjectIfMissing) }
+    var cpaLockerAutoTrigger by remember(currentSettings.cpaLockerAutoTrigger) { mutableStateOf(currentSettings.cpaLockerAutoTrigger) }
+    var cpaLockerDefaultId by remember(currentSettings.cpaLockerDefaultId) { mutableStateOf(currentSettings.cpaLockerDefaultId) }
+    var cpaLockerAutoInjectIfMissing by remember(currentSettings.cpaLockerAutoInjectIfMissing) { mutableStateOf(currentSettings.cpaLockerAutoInjectIfMissing) }
 
     // Human Simulation Intelligence & Inter-Stage Waiting state
     var humanSimulationEnabled by remember(currentSettings.humanSimulationEnabled) {
@@ -135,10 +146,114 @@ fun SettingsScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(CpaBg),
+            .background(CpaBg)
+            .testTag("settings_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // Firebase Cloud Sync & Google Account Card
+        if (onSignOut != null || onCloudBackup != null) {
+            item {
+                SettingsCard(title = "FIREBASE CLOUD SYNC & ACCOUNT", icon = Icons.Default.CloudDone) {
+                    val accountLabel = cloudUserName.ifBlank { cloudUserEmail }.ifBlank { "Google Account" }
+                    Text(
+                        text = accountLabel,
+                        color = CpaText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (cloudUserEmail.isNotBlank() && cloudUserEmail != accountLabel) {
+                        Text(
+                            text = cloudUserEmail,
+                            color = CpaTextMuted,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    when (cloudSummaryState) {
+                        is com.example.ui.CloudUiState.Loading -> {
+                            Text("جارٍ تحميل حالة السحابة...", color = CpaTextMuted, fontSize = 11.sp)
+                        }
+                        is com.example.ui.CloudUiState.Error -> {
+                            Text(
+                                text = "تنبيه المزامنة: ${cloudSummaryState.message}",
+                                color = CpaError,
+                                fontSize = 11.sp
+                            )
+                        }
+                        is com.example.ui.CloudUiState.Success -> {
+                            val c = cloudSummaryState.data
+                            Text(
+                                text = "السحابة: ${c.tasksCount} مهمة • ${c.templatesCount} قالب • ${c.offerClicksCount} عرض • ${c.scriptsCount} سكربت • ${c.emailsCount} بريد",
+                                color = CpaSuccess,
+                                fontSize = 10.5.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        null -> {
+                            Text("غير متصل بالسحابة حالياً", color = CpaTextDim, fontSize = 11.sp)
+                        }
+                    }
+
+                    if (!cloudSyncAction?.message.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = cloudSyncAction?.message.orEmpty(),
+                            color = if (cloudSyncAction?.isError == true) CpaError else CpaPrimary,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onCloudBackup != null) {
+                            Button(
+                                onClick = onCloudBackup,
+                                enabled = cloudSyncAction?.isBusy != true,
+                                colors = ButtonDefaults.buttonColors(containerColor = CpaPrimary, contentColor = Color.Black),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f).testTag("cloud_backup_button")
+                            ) {
+                                Icon(Icons.Default.CloudUpload, contentDescription = "نسخ احتياطي", modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("رفع للسحابة", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (onCloudRestore != null) {
+                            OutlinedButton(
+                                onClick = onCloudRestore,
+                                enabled = cloudSyncAction?.isBusy != true,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, CpaPrimaryBorder),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier.weight(1f).testTag("cloud_restore_button")
+                            ) {
+                                Icon(Icons.Default.CloudDownload, contentDescription = "استعادة", tint = CpaPrimary, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("استعادة", color = CpaPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    if (onSignOut != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, CpaError.copy(alpha = 0.5f)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("sign_out_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "تسجيل الخروج", tint = CpaError, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("تسجيل الخروج (Sign Out)", color = CpaError, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+
         // Human Simulation Intelligence & Inter-Stage Waiting Card
         item {
             SettingsCard(title = "HUMAN SIMULATION INTELLIGENCE & STAGE WAITING", icon = Icons.Default.Security) {
@@ -871,10 +986,15 @@ fun SettingsScreen(
         item {
             Button(
                 onClick = {
+                    val waitSec = (waitBetweenTasksStr.toIntOrNull() ?: 5).coerceIn(0, 3600)
+                    val minCycle = (cycleIntervalMinStr.toIntOrNull() ?: 15).coerceIn(1, 3600)
+                    val maxCycle = (cycleIntervalMaxStr.toIntOrNull() ?: 25).coerceIn(minCycle, 3600)
+                    val minStage = (stageWaitMinStr.toIntOrNull() ?: 3).coerceIn(1, 30)
+                    val maxStage = (stageWaitMaxStr.toIntOrNull() ?: 7).coerceIn(minStage, 45)
                     val updated = currentSettings.copy(
-                        waitBetweenTasks = waitBetweenTasksStr.toIntOrNull() ?: 5,
-                        cycleIntervalMinSec = cycleIntervalMinStr.toIntOrNull() ?: 15,
-                        cycleIntervalMaxSec = cycleIntervalMaxStr.toIntOrNull() ?: 25,
+                        waitBetweenTasks = waitSec,
+                        cycleIntervalMinSec = minCycle,
+                        cycleIntervalMaxSec = maxCycle,
                         cpaUserId = cpaUserId.trim(),
                         cpaApiKey = cpaApiKey.trim(),
                         captchaProvider = captchaProvider,
@@ -889,8 +1009,8 @@ fun SettingsScreen(
                         cpaLockerAutoInjectIfMissing = cpaLockerAutoInjectIfMissing,
                         humanSimulationEnabled = humanSimulationEnabled,
                         humanSimulationProfile = humanSimulationProfile,
-                        stageTransitionWaitMinSec = (stageWaitMinStr.toIntOrNull() ?: 3).coerceIn(1, 30),
-                        stageTransitionWaitMaxSec = (stageWaitMaxStr.toIntOrNull() ?: 7).coerceIn(2, 45),
+                        stageTransitionWaitMinSec = minStage,
+                        stageTransitionWaitMaxSec = maxStage,
                         humanTypingSimulation = humanTypingSimulation,
                         humanPointerAndTouchPaths = humanPointerAndTouchPaths,
                         humanReadingPauseBeforeAction = humanReadingPauseBeforeAction,

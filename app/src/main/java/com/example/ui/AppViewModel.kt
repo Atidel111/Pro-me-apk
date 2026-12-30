@@ -20,6 +20,9 @@ import com.example.service.ExtractedPlanResult
 import com.example.service.IdentityService
 import com.example.service.SmartAutomationBrain
 import com.example.service.TaskCategoryPlanner
+import com.example.service.TempMailDomain
+import com.example.service.TempMailService
+import com.example.service.TempMailUiState
 import com.example.util.IntelligenceCoordinator
 import com.example.util.LocalSocks5HttpBridge
 import com.example.util.WebProxyManager
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -52,6 +56,7 @@ enum class ScreenTab(val id: String, val title: String, val titleAr: String = ""
     PROXIES("proxies", "Proxies", "البروكسي"),
     SCRIPTS("scripts", "Scripts", "السكربتات"),
     EMAILS("emails", "Emails", "الإيميلات"),
+    TEMP_MAIL("temp_mail", "Temp Mail", "إيميل مؤقت"),
     STATS("stats", "Analytics", "الإحصائيات"),
     SETTINGS("settings", "Settings", "الإعدادات"),
     LOGS("logs", "Logs", "السجلات")
@@ -139,6 +144,13 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     // Browser navigation event channel
     private val _browserCommand = MutableStateFlow<BrowserCommand?>(null)
     val browserCommand: StateFlow<BrowserCommand?> = _browserCommand.asStateFlow()
+
+    // Temp Mail state & automatic polling/verification tracking
+    private val _tempMailState = MutableStateFlow(TempMailUiState())
+    val tempMailState: StateFlow<TempMailUiState> = _tempMailState.asStateFlow()
+    private var tempMailPollJob: Job? = null
+    private val handledOtpCodes = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val handledActivationUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     init {
         try { com.example.util.LogFileWriter.init(getApplication()) } catch (_: Exception) {}
@@ -249,6 +261,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var completionReceivedForCurrentTask: Boolean = false
 
     private var automationJob: Job? = null
+    @Volatile private var activeAutomationToken: Long = 0L
 
     // ── Smart Brain memory & learning ──
     private var brainMemory: SmartAutomationBrain.BrainMemory = SmartAutomationBrain.initialMemory()
@@ -341,8 +354,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             } catch (_: Exception) {}
-            val allTasks = taskDao.getEnabledTasks()
-            val hasCtc = allTasks.any { it.url.contains("consumertestconnect") }
+            // Silently clean up duplicate emails (case-insensitive) while keeping all user/repeated tasks intact
+            try {
+                val allEmails = emailDao.getAllEmailsList()
+                val seenEmails = mutableSetOf<String>()
+                for (em in allEmails) {
+                    val norm = em.email.trim().lowercase()
+                    if (!seenEmails.add(norm)) {
+                        emailDao.deleteEmail(em)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            val allTasks = taskDao.getAllTasksList()
+            val hasCtc = allTasks.any { it.id == "task_ctc_100gc" || it.url.contains("consumertestconnect") }
             if (!hasCtc) {
                 val ctcTask = TaskEntity(
                     id = "task_ctc_100gc",
@@ -410,9 +435,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 addLog("info", "🚀 Ready in Tasks: ${rileyTask.name} ($rileyUrl)")
             }
 
-            // Ensure Canvas Fingerprint Noise script is active in scripts registry
-            val activeScripts = scriptDao.getActiveScripts()
-            if (activeScripts.none { it.id == "script_canvas_noise" }) {
+            // Ensure Canvas Fingerprint Noise script exists without re-enabling if user disabled it
+            val allScripts = scriptDao.getAllScriptsList()
+            if (allScripts.none { it.id == "script_canvas_noise" }) {
                 val canvasScript = ScriptItem(
                     id = "script_canvas_noise",
                     name = "Canvas Fingerprint Randomized Noise",
@@ -808,12 +833,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _logs.value = emptyList()
     }
 
+    // --- Cloud Auto-Sync Hook ---
+    var onLocalDataChanged: (() -> Unit)? = null
+    @Volatile private var isApplyingCloudSnapshot: Boolean = false
+
+    private fun notifyLocalDataChanged() {
+        if (!isApplyingCloudSnapshot) {
+            onLocalDataChanged?.invoke()
+        }
+    }
+
     // --- Task Operations ---
 
     fun saveTask(task: TaskEntity) {
         viewModelScope.launch(Dispatchers.IO) {
             taskDao.insertTask(task)
             addLog("info", "Task saved: ${task.name}")
+            notifyLocalDataChanged()
         }
     }
 
@@ -821,6 +857,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             taskDao.deleteTask(task)
             addLog("warning", "Task deleted: ${task.name}")
+            notifyLocalDataChanged()
         }
     }
 
@@ -828,6 +865,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val updated = task.copy(enabled = !task.enabled)
             taskDao.updateTask(updated)
+            notifyLocalDataChanged()
         }
     }
 
@@ -837,8 +875,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val trimmed = email.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
+            val existing = emailDao.getAllEmailsList().map { it.email.trim().lowercase() }.toSet()
+            if (trimmed.lowercase() in existing) {
+                addLog("info", "Email already exists (skipped duplicate): $trimmed")
+                return@launch
+            }
             emailDao.insertEmails(listOf(EmailItem(email = trimmed)))
             addLog("info", "Added email: $trimmed")
+            notifyLocalDataChanged()
         }
     }
 
@@ -846,29 +890,48 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val lines = raw.split("\n", ",", ";")
             .map { it.trim() }
             .filter { it.contains("@") && it.contains(".") }
+            .distinctBy { it.lowercase() }
         if (lines.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
-            emailDao.insertEmails(lines.map { EmailItem(email = it) })
-            addLog("success", "Imported ${lines.size} emails to pool.")
+            val existing = emailDao.getAllEmailsList().map { it.email.trim().lowercase() }.toSet()
+            val newLines = lines.filter { it.lowercase() !in existing }
+            if (newLines.isEmpty()) {
+                addLog("info", "All imported emails already exist (0 duplicates added).")
+                return@launch
+            }
+            emailDao.insertEmails(newLines.map { EmailItem(email = it) })
+            addLog("success", "Imported ${newLines.size} unique emails to pool.")
+            notifyLocalDataChanged()
         }
     }
 
     fun generateTestEmails(count: Int = 10) {
         val domains = listOf("gmail.com", "outlook.com", "yahoo.com", "icloud.com")
-        val generated = (1..count).map {
-            val ident = IdentityService.generateIdentity()
-            val domain = domains.random()
-            "${ident.firstName.lowercase()}.${ident.lastName.lowercase()}${System.currentTimeMillis() % 1000}@$domain"
-        }
         viewModelScope.launch(Dispatchers.IO) {
-            emailDao.insertEmails(generated.map { EmailItem(email = it) })
-            addLog("info", "Generated $count test emails into pool.")
+            val existing = emailDao.getAllEmailsList().map { it.email.trim().lowercase() }.toMutableSet()
+            val toInsert = mutableListOf<EmailItem>()
+            var attempt = 0
+            while (toInsert.size < count && attempt < count * 5) {
+                attempt++
+                val ident = IdentityService.generateIdentity()
+                val domain = domains.random()
+                val candidate = "${ident.firstName.lowercase()}.${ident.lastName.lowercase()}${(100..9999).random()}@$domain"
+                if (existing.add(candidate.lowercase())) {
+                    toInsert.add(EmailItem(email = candidate))
+                }
+            }
+            if (toInsert.isNotEmpty()) {
+                emailDao.insertEmails(toInsert)
+                addLog("info", "Generated ${toInsert.size} unique test emails into pool.")
+                notifyLocalDataChanged()
+            }
         }
     }
 
     fun deleteEmail(email: EmailItem) {
         viewModelScope.launch(Dispatchers.IO) {
             emailDao.deleteEmail(email)
+            notifyLocalDataChanged()
         }
     }
 
@@ -876,6 +939,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             emailDao.clearAllEmails()
             addLog("warning", "Cleared email pool.")
+            notifyLocalDataChanged()
         }
     }
 
@@ -1269,12 +1333,14 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             scriptDao.insertScript(script)
             addLog("info", "Saved script: ${script.name}")
+            notifyLocalDataChanged()
         }
     }
 
     fun toggleScript(script: ScriptItem) {
         viewModelScope.launch(Dispatchers.IO) {
             scriptDao.toggleScript(script.id, !script.enabled)
+            notifyLocalDataChanged()
         }
     }
 
@@ -1282,6 +1348,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             scriptDao.deleteScript(script)
             addLog("warning", "Deleted script: ${script.name}")
+            notifyLocalDataChanged()
         }
     }
 
@@ -1335,6 +1402,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             )
             offerClickDao.insertClickItem(item)
             addLog("info", "🎯 [شاشة النقرة]: تمت إضافة نص نقرة جديد: '${item.text}' (الترتيب: #${item.orderIndex + 1})")
+            notifyLocalDataChanged()
         }
     }
 
@@ -1343,6 +1411,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             offerClickDao.setAllEnabled(enabled)
             val statusLabel = if (enabled) "تفعيل جميع النصوص" else "إيقاف جميع النصوص"
             addLog("info", "🎯 [شاشة النقرة]: تم $statusLabel بنجاح.")
+            notifyLocalDataChanged()
         }
     }
 
@@ -1559,6 +1628,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             offerClickDao.updateClickItem(item)
             addLog("info", "🎯 [شاشة النقرة]: تم تعديل نص النقرة: '${item.text}'")
+            notifyLocalDataChanged()
         }
     }
 
@@ -1567,6 +1637,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             offerClickDao.toggleClickItem(id, enabled)
             val action = if (enabled) "تفعيل" else "غلق / إيقاف"
             addLog("info", "🎯 [شاشة النقرة]: تم $action نص النقرة بنجاح")
+            notifyLocalDataChanged()
         }
     }
 
@@ -1576,6 +1647,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             if (item != null) {
                 offerClickDao.deleteClickItem(item)
                 addLog("warning", "🎯 [شاشة النقرة]: تم حذف نص النقرة: '${item.text}'")
+                notifyLocalDataChanged()
             }
         }
     }
@@ -2292,6 +2364,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         addLog("info", "Settings updated.")
+        notifyLocalDataChanged()
     }
 
     fun toggleProxyGlobalEnabled(enabled: Boolean) {
@@ -2481,12 +2554,16 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             val s = _settings.value
             if (s.cpaUserId.isBlank() || s.cpaApiKey.isBlank()) {
-                onResult(false, "Please provide CPA Grip User ID & API Key")
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    onResult(false, "Please provide CPA Grip User ID & API Key")
+                }
                 return@launch
             }
             val ip = _extractedInfo.value.ip
             val res = IdentityService.checkLeadCPA(s.cpaUserId, s.cpaApiKey, ip)
-            onResult(res.first, res.second)
+            kotlinx.coroutines.withContext(Dispatchers.Main) {
+                onResult(res.first, res.second)
+            }
             addLog(if (res.first) "success" else "info", "CPA Grip API Test: ${res.second}")
         }
     }
@@ -2783,27 +2860,31 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleAutomation() {
-        if (_automationState.value.isRunning) {
+        if (_automationState.value.isRunning || automationJob?.isActive == true) {
             stopAutomation()
         } else {
-            // IntelligenceCoordinator pre-flight: ذكاء متقاطع قبل التشغيل
-            val preflight = intelligenceCoordinator.runPreflight()
-            if (preflight.riskLevel == "critical" || preflight.riskLevel == "high") {
-                addLog("warning", "⚠️ استخبارات متقاطعة: مستوى خطر ${preflight.riskLevel} (${preflight.behavioralPattern}) - تدابير وقائية")
-                if (preflight.recommendedActions.any { it == "rotate_proxy_immediately" }) {
-                    if (intelligenceCoordinator.proxyBridge.rotateIfConfigured()) {
-                        addLog("info", "✅ تم دوران البروكسي تلقائياً كإجراء وقائي")
+            // IntelligenceCoordinator pre-flight: safe guarded cross-layer check before launch
+            try {
+                val preflight = intelligenceCoordinator.runPreflight()
+                if (preflight.riskLevel == "critical" || preflight.riskLevel == "high") {
+                    addLog("warning", "⚠️ استخبارات متقاطعة: مستوى خطر ${preflight.riskLevel} (${preflight.behavioralPattern}) - تدابير وقائية")
+                    if (preflight.recommendedActions.any { it == "rotate_proxy_immediately" }) {
+                        if (intelligenceCoordinator.proxyBridge.rotateIfConfigured()) {
+                            addLog("info", "✅ تم دوران البروكسي تلقائياً كإجراء وقائي")
+                        }
                     }
+                    if (preflight.recommendedActions.any { it == "rotate_identity_to_match_proxy" || it == "reset_identity_fingerprints" }) {
+                        IdentityService.scheduleIdentityRotation()
+                        addLog("info", "✅ تم جدولة دوران الهوية لتطابق البروكسي")
+                    }
+                    if (preflight.recommendedActions.any { it == "execute_escape_strategy" }) {
+                        SmartAutomationBrain.triggerEscapeStrategy()
+                    }
+                } else {
+                    addLog("info", "🧠 فحص الذكاء: ${preflight.behavioralPattern} — خطر ${preflight.riskLevel} — ${preflight.predictedOutcome}")
                 }
-                if (preflight.recommendedActions.any { it == "rotate_identity_to_match_proxy" || it == "reset_identity_fingerprints" }) {
-                    IdentityService.scheduleIdentityRotation()
-                    addLog("info", "✅ تم جدولة دوران الهوية لتطابق البروكسي")
-                }
-                if (preflight.recommendedActions.any { it == "execute_escape_strategy" }) {
-                    SmartAutomationBrain.triggerEscapeStrategy()
-                }
-            } else {
-                addLog("info", "🧠 فحص الذكاء: ${preflight.behavioralPattern} — خطر ${preflight.riskLevel} — ${preflight.predictedOutcome}")
+            } catch (e: Exception) {
+                addLog("warning", "⚠️ تعذر فحص ما قبل التشغيل: ${e.message}")
             }
 
             startAutomation()
@@ -2811,22 +2892,27 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun runTaskNow(task: TaskEntity) {
-        if (automationJob?.isActive == true) {
+        if (automationJob?.isActive == true || _automationState.value.isRunning) {
             stopAutomation(clearBrowser = false)
         }
+        val myToken = ++activeAutomationToken
         _currentTab.value = ScreenTab.BROWSER
+        // Synchronously flip START -> STOP immediately on tap
+        _automationState.update {
+            it.copy(
+                isRunning = true,
+                phase = "preparing",
+                phaseDetail = "Preparing ${task.name}...",
+                currentTaskId = task.id,
+                currentTaskName = task.name,
+                currentUrl = task.url,
+                loopCount = 1
+            )
+        }
+        try {
+            com.example.util.NetworkTrafficLogger.updateActiveTaskContext(task.name, task.url)
+        } catch (_: Exception) {}
         automationJob = viewModelScope.launch(Dispatchers.IO) {
-            _automationState.update {
-                it.copy(
-                    isRunning = true,
-                    phase = "preparing",
-                    phaseDetail = "Preparing ${task.name}...",
-                    currentTaskId = task.id,
-                    currentTaskName = task.name,
-                    currentUrl = task.url,
-                    loopCount = 1
-                )
-            }
             addLog("info", "🚀 Starting task from Tasks screen: ${task.name} (${task.url})", task.name)
             try { intelligenceCoordinator.setActive(true) } catch (_: Exception) {}
             try {
@@ -2849,19 +2935,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 recordTaskFailure(task.id, task.name, e.localizedMessage ?: "exception")
                 addLog("error", "Task execution error: ${e.localizedMessage}", task.name)
             } finally {
-                _automationState.update {
-                    it.copy(
-                        isRunning = false,
-                        phase = "completed",
-                        phaseDetail = "Task completed. Browser page preserved.",
-                        currentTaskId = null,
-                        currentTaskName = null
-                    )
+                if (activeAutomationToken == myToken) {
+                    _automationState.update {
+                        it.copy(
+                            isRunning = false,
+                            phase = "completed",
+                            phaseDetail = "Task completed. Browser page preserved.",
+                            currentTaskId = null,
+                            currentTaskName = null
+                        )
+                    }
+                    addLog("info", "Task finished. Browser page preserved.")
+                    try { intelligenceCoordinator.setActive(false) } catch (_: Exception) {}
+                    try { com.example.service.AutomationService.stop(getApplication()) } catch (_: Exception) {}
                 }
-                // Maintain the browser page so the user can inspect the final conversion / thank you screen!
-                addLog("info", "Task finished. Browser page preserved.")
-                try { intelligenceCoordinator.setActive(false) } catch (_: Exception) {}
-                try { com.example.service.AutomationService.stop(getApplication()) } catch (_: Exception) {}
             }
         }
     }
@@ -2921,8 +3008,21 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startAutomation() {
-        if (automationJob?.isActive == true) return
+        if (automationJob?.isActive == true && _automationState.value.isRunning) return
+        val myToken = ++activeAutomationToken
         _currentTab.value = ScreenTab.BROWSER
+        // Synchronously flip START -> STOP immediately on tap
+        _automationState.update {
+            it.copy(
+                isRunning = true,
+                phase = "preparing",
+                phaseDetail = "🧠 Smart Auto: Preparing intelligent campaign...",
+                loopCount = 0,
+                stuckCount = 0,
+                sessionQualityScore = 70,
+                brainReasonAr = "تهيئة الذاكرة وخطة الحملة الذكية..."
+            )
+        }
         try { intelligenceCoordinator.setActive(true) } catch (_: Exception) {}
         try {
             com.example.service.AutomationService.start(getApplication(), "Smart Automator", "Preparing intelligent campaign…")
@@ -2937,17 +3037,6 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             selfTestDoneThisSession = false
             selfTestReloadedThisSession = false
             automationStartTime = System.currentTimeMillis()
-            _automationState.update {
-                it.copy(
-                    isRunning = true,
-                    phase = "preparing",
-                    phaseDetail = "🧠 Smart Auto: Preparing intelligent campaign...",
-                    loopCount = 0,
-                    stuckCount = 0,
-                    sessionQualityScore = 70,
-                    brainReasonAr = "تهيئة الذاكرة وخطة الحملة الذكية..."
-                )
-            }
 
             // 1. Intelligent Task Resolution: ensure we have optimized tasks ready
             var tasksToRun = taskDao.getEnabledTasks()
@@ -3122,21 +3211,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 addLog("error", "Automation error: ${e.localizedMessage}")
             } finally {
                 persistLearning()
-                _automationState.update {
-                    it.copy(
-                        isRunning = false,
-                        phase = "completed",
-                        phaseDetail = "Smart Automation finished. Conversion screen preserved.",
-                        currentTaskId = null,
-                        currentTaskName = null,
-                        currentUrl = null,
-                        activeTaskCategories = "",
-                        activePlanSummary = ""
-                    )
+                if (activeAutomationToken == myToken) {
+                    _automationState.update {
+                        it.copy(
+                            isRunning = false,
+                            phase = "completed",
+                            phaseDetail = "Smart Automation finished. Conversion screen preserved.",
+                            currentTaskId = null,
+                            currentTaskName = null,
+                            currentUrl = null,
+                            activeTaskCategories = "",
+                            activePlanSummary = ""
+                        )
+                    }
+                    addLog("info", "Smart Automation campaign finished. Browser page preserved.")
+                    try { intelligenceCoordinator.setActive(false) } catch (_: Exception) {}
+                    try { com.example.service.AutomationService.stop(getApplication()) } catch (_: Exception) {}
                 }
-                addLog("info", "Smart Automation campaign finished. Browser page preserved.")
-                try { intelligenceCoordinator.setActive(false) } catch (_: Exception) {}
-                try { com.example.service.AutomationService.stop(getApplication()) } catch (_: Exception) {}
             }
         }
     }
@@ -3935,11 +4026,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopAutomation(clearBrowser: Boolean = false) {
+        activeAutomationToken++
         _automationState.update {
             it.copy(
                 isRunning = false,
                 phase = "idle",
-                phaseDetail = "Stopping automation..."
+                phaseDetail = "Automation stopped."
             )
         }
         automationJob?.cancel()
@@ -4082,10 +4174,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             workTemplateDao.insertTemplate(template)
             addLog("success", "تم حفظ قالب العمل: ${template.name}")
+            notifyLocalDataChanged()
         }
     }
 
     fun executeWorkTemplateInBrowser(template: com.example.data.model.WorkTemplateEntity) {
+        _currentTab.value = ScreenTab.BROWSER
         _browserCommand.value = BrowserCommand.ExecuteWorkTemplate(template.stepsJson)
         addLog("info", "▶️ [تشغيل القالب في المتصفح]: تم إرسال أوامر القالب '${template.name}' للتنفيذ الفوري في المتصفح.")
     }
@@ -4094,6 +4188,297 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             workTemplateDao.deleteTemplate(template)
             addLog("warning", "تم حذف قالب العمل: ${template.name}")
+            notifyLocalDataChanged()
+        }
+    }
+
+    // --- Firebase Cloud Sync Snapshot Bridge ---
+
+    suspend fun exportLocalBackupSnapshot(): com.example.data.remote.CloudBackupSnapshot =
+        kotlinx.coroutines.withContext(Dispatchers.IO) {
+            com.example.data.remote.CloudBackupSnapshot(
+                tasks = taskDao.getAllTasksList(),
+                templates = workTemplateDao.getAllTemplatesList(),
+                offerClicks = offerClickDao.getAllClickItemsList(),
+                scripts = scripts.value,
+                emails = emails.value,
+                settings = _settings.value
+            )
+        }
+
+    suspend fun applyCloudBackupSnapshot(snapshot: com.example.data.remote.CloudBackupSnapshot) {
+        isApplyingCloudSnapshot = true
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                snapshot.tasks.forEach { taskDao.insertTask(it) }
+                if (snapshot.templates.isNotEmpty()) {
+                    workTemplateDao.insertTemplates(snapshot.templates)
+                }
+                if (snapshot.offerClicks.isNotEmpty()) {
+                    val existingTexts = offerClickDao.getAllClickItemsList()
+                        .map { it.text.trim().lowercase() }
+                        .toHashSet()
+                    val newClicks = snapshot.offerClicks.filter {
+                        it.text.trim().lowercase() !in existingTexts
+                    }
+                    if (newClicks.isNotEmpty()) {
+                        offerClickDao.insertClickItems(newClicks)
+                    }
+                }
+                snapshot.scripts.forEach { scriptDao.insertScript(it) }
+                if (snapshot.emails.isNotEmpty()) {
+                    val existingEmails = emails.value.map { it.email.trim().lowercase() }.toHashSet()
+                    val newEmails = snapshot.emails.filter {
+                        it.email.trim().lowercase() !in existingEmails
+                    }
+                    if (newEmails.isNotEmpty()) {
+                        emailDao.insertEmails(newEmails)
+                    }
+                }
+            }
+            snapshot.settings?.let { updateSettings(it) }
+            addLog("success", "☁️ تمت استعادة النسخة الاحتياطية من Firebase Firestore بنجاح.")
+        } finally {
+            isApplyingCloudSnapshot = false
+        }
+    }
+
+    // --- Temp Mail (Free Domains, Identity-Based Creation, Auto-Activation & OTP Auto-Fill) ---
+
+    fun refreshTempMailDomains() {
+        if (_tempMailState.value.isLoadingDomains) return
+        _tempMailState.update { it.copy(isLoadingDomains = true, errorMessage = null) }
+        viewModelScope.launch {
+            val result = TempMailService.fetchAvailableDomains()
+            result.onSuccess { liveDomains ->
+                _tempMailState.update { state ->
+                    val chosen = state.selectedDomain?.takeIf { prev ->
+                        liveDomains.any { it.domain == prev.domain && it.provider == prev.provider }
+                    } ?: liveDomains.firstOrNull()
+                    state.copy(
+                        domains = liveDomains,
+                        selectedDomain = chosen,
+                        isLoadingDomains = false,
+                        statusMessage = "تم تحديث ${liveDomains.size} دومين مجاني نشط.",
+                        errorMessage = null
+                    )
+                }
+                addLog("success", "📧 [بريد مؤقت]: تم جلب ${liveDomains.size} دومين مجاني نشط بنجاح.")
+            }.onFailure { err ->
+                val fallback = TempMailService.KNOWN_FREE_DOMAINS_FALLBACK
+                _tempMailState.update { state ->
+                    val merged = state.domains.ifEmpty { fallback }
+                    state.copy(
+                        domains = merged,
+                        selectedDomain = state.selectedDomain ?: merged.firstOrNull(),
+                        isLoadingDomains = false,
+                        errorMessage = "تعذر جلب الدومينات الحية (${err.message ?: "خطأ شبكة"})، تم عرض الدومينات الاحتياطية."
+                    )
+                }
+                addLog("warning", "📧 [بريد مؤقت]: تعذر الاتصال بمزود الدومينات الحية: ${err.message}")
+            }
+        }
+    }
+
+    fun selectTempMailDomain(domain: TempMailDomain) {
+        _tempMailState.update { it.copy(selectedDomain = domain, errorMessage = null) }
+    }
+
+    fun createTempMailFromIdentity() {
+        if (_tempMailState.value.isCreatingInbox) return
+        _tempMailState.update {
+            it.copy(isCreatingInbox = true, errorMessage = null, statusMessage = "جاري إنشاء بريد احترافي حسب الهوية...")
+        }
+        viewModelScope.launch {
+            var domain = _tempMailState.value.selectedDomain
+            if (domain == null) {
+                val discovered = TempMailService.fetchAvailableDomains().getOrNull().orEmpty()
+                val available = discovered.ifEmpty { TempMailService.KNOWN_FREE_DOMAINS_FALLBACK }
+                domain = available.firstOrNull()
+                _tempMailState.update { it.copy(domains = available, selectedDomain = domain) }
+            }
+            val targetDomain = domain
+            if (targetDomain == null) {
+                _tempMailState.update {
+                    it.copy(isCreatingInbox = false, errorMessage = "لا يوجد دومين متاح حالياً.")
+                }
+                return@launch
+            }
+
+            val id = _identity.value
+            val result = TempMailService.createInbox(id.firstName, id.lastName, targetDomain)
+            result.onSuccess { inbox ->
+                handledOtpCodes.clear()
+                handledActivationUrls.clear()
+                _tempMailState.update {
+                    it.copy(
+                        activeInbox = inbox,
+                        messages = emptyList(),
+                        isCreatingInbox = false,
+                        lastFilledCode = null,
+                        lastActivatedUrl = null,
+                        statusMessage = "تم إنشاء البريد وربطه تلقائياً بالهوية: ${inbox.address}",
+                        errorMessage = null
+                    )
+                }
+                syncTempMailToIdentity(inbox.address)
+                addLog("success", "📧 [بريد مؤقت]: تم إنشاء بريد احترافي (${inbox.address}) عبر ${inbox.provider.displayName} ومزامنته مع الهوية.")
+                startOrStopTempMailPolling()
+            }.onFailure { err ->
+                _tempMailState.update {
+                    it.copy(
+                        isCreatingInbox = false,
+                        errorMessage = "فشل إنشاء البريد عبر ${targetDomain.domain}: ${err.message}"
+                    )
+                }
+                addLog("error", "📧 [بريد مؤقت]: فشل إنشاء البريد على ${targetDomain.domain}: ${err.message}")
+            }
+        }
+    }
+
+    fun syncTempMailToIdentity(email: String) {
+        val clean = email.trim()
+        if (clean.isBlank() || !clean.contains("@")) return
+        _identity.update { it.copy(email = clean) }
+        _tempMailState.update { it.copy(statusMessage = "تم تحديث بريد الهوية إلى: $clean") }
+        addLog("info", "👤 [مزامنة الهوية]: تم تعيين البريد المؤقت كإيميل نشط للتعبئة التلقائية: $clean")
+    }
+
+    fun checkTempMailInbox(silent: Boolean = false) {
+        val inbox = _tempMailState.value.activeInbox ?: return
+        if (_tempMailState.value.isCheckingInbox) return
+        if (!silent) {
+            _tempMailState.update { it.copy(isCheckingInbox = true, errorMessage = null) }
+        }
+        viewModelScope.launch {
+            val result = TempMailService.fetchMessages(inbox)
+            result.onSuccess { msgs ->
+                val state = _tempMailState.value
+                _tempMailState.update {
+                    it.copy(
+                        messages = msgs,
+                        isCheckingInbox = false,
+                        errorMessage = null,
+                        statusMessage = if (msgs.isEmpty()) "الصندوق فارغ حالياً — في انتظار الرسائل..." else "تم العثور على ${msgs.size} رسالة."
+                    )
+                }
+
+                // Auto-fill newest unseen OTP code directly into the Browser
+                if (state.autoFillOtpEnabled) {
+                    val newestOtp = msgs.firstNotNullOfOrNull { m ->
+                        m.otpCodes.firstOrNull { code -> "${m.id}:$code" !in handledOtpCodes }
+                            ?.let { code -> m.id to code }
+                    }
+                    if (newestOtp != null) {
+                        val (msgId, code) = newestOtp
+                        handledOtpCodes.add("$msgId:$code")
+                        fillOtpInBrowser(code, autoSwitchTab = false)
+                    }
+                }
+
+                // Auto-activate newest unseen verification link in the background
+                if (state.autoActivateLinksEnabled) {
+                    val newestLink = msgs.firstNotNullOfOrNull { m ->
+                        m.activationLinks.firstOrNull { url -> url !in handledActivationUrls }
+                    }
+                    if (newestLink != null) {
+                        handledActivationUrls.add(newestLink)
+                        activateTempMailLink(newestLink, openInBrowser = false)
+                    }
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    _tempMailState.update {
+                        it.copy(isCheckingInbox = false, errorMessage = "تعذر فحص الصندوق: ${err.message}")
+                    }
+                } else {
+                    _tempMailState.update { it.copy(isCheckingInbox = false) }
+                }
+            }
+        }
+    }
+
+    fun fillOtpInBrowser(code: String, autoSwitchTab: Boolean = true) {
+        val clean = code.trim()
+        if (clean.isBlank()) return
+        if (autoSwitchTab) {
+            _currentTab.value = ScreenTab.BROWSER
+        }
+        _browserCommand.value = BrowserCommand.FillVerificationCode(code = clean, autoSubmit = true)
+        _tempMailState.update {
+            it.copy(
+                lastFilledCode = clean,
+                statusMessage = "تم إرسال رمز التحقق ($clean) لملئه تلقائياً في المتصفح."
+            )
+        }
+        addLog("success", "🔑 [ملء OTP تلقائي]: تم إرسال الكود $clean إلى المتصفح للملء والتأكيد التلقائي.")
+    }
+
+    fun activateTempMailLink(url: String, openInBrowser: Boolean = false) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        if (openInBrowser) {
+            _currentTab.value = ScreenTab.BROWSER
+            _browserCommand.value = BrowserCommand.OpenInNewTab(clean, "Activation")
+            _tempMailState.update {
+                it.copy(
+                    lastActivatedUrl = clean,
+                    statusMessage = "تم فتح رابط التفعيل في تبويب جديد بالمتصفح."
+                )
+            }
+            addLog("info", "🔗 [تفعيل الرابط]: تم فتح رابط التفعيل في المتصفح: ${clean.take(80)}")
+            return
+        }
+        if (_tempMailState.value.isActivatingLink) return
+        _tempMailState.update { it.copy(isActivatingLink = true, errorMessage = null) }
+        viewModelScope.launch {
+            val result = TempMailService.activateVerificationLink(clean)
+            result.onSuccess { statusCode ->
+                _tempMailState.update {
+                    it.copy(
+                        isActivatingLink = false,
+                        lastActivatedUrl = clean,
+                        statusMessage = "تم تفعيل الرابط تلقائياً بنجاح (HTTP $statusCode)."
+                    )
+                }
+                addLog("success", "✅ [تفعيل تلقائي]: تم تنشيط رابط التحقق في الخلفية (HTTP $statusCode).")
+            }.onFailure { err ->
+                _tempMailState.update {
+                    it.copy(
+                        isActivatingLink = false,
+                        errorMessage = "تعذر التفعيل بالخلفية (${err.message})، يمكنك فتح الرابط في المتصفح."
+                    )
+                }
+                addLog("warning", "⚠️ [تفعيل تلقائي]: فشل التفعيل بالخلفية (${err.message}).")
+            }
+        }
+    }
+
+    fun setTempMailAutoPoll(enabled: Boolean) {
+        _tempMailState.update { it.copy(autoPollEnabled = enabled) }
+        startOrStopTempMailPolling()
+    }
+
+    fun setTempMailAutoFillOtp(enabled: Boolean) {
+        _tempMailState.update { it.copy(autoFillOtpEnabled = enabled) }
+    }
+
+    fun setTempMailAutoActivate(enabled: Boolean) {
+        _tempMailState.update { it.copy(autoActivateLinksEnabled = enabled) }
+    }
+
+    private fun startOrStopTempMailPolling() {
+        tempMailPollJob?.cancel()
+        tempMailPollJob = null
+        val state = _tempMailState.value
+        if (!state.autoPollEnabled || state.activeInbox == null) return
+        tempMailPollJob = viewModelScope.launch {
+            while (isActive) {
+                delay(7_000L)
+                val curr = _tempMailState.value
+                if (!curr.autoPollEnabled || curr.activeInbox == null) break
+                checkTempMailInbox(silent = true)
+            }
         }
     }
 }
@@ -4111,6 +4496,7 @@ sealed class BrowserCommand {
     data class RunShieldSelfTest(val script: String) : BrowserCommand()
     data class ExecuteAiFix(val script: String, val fixId: String) : BrowserCommand()
     object ScanAndExtractLockerOffers : BrowserCommand()
+    data class FillVerificationCode(val code: String, val autoSubmit: Boolean = true) : BrowserCommand()
     data class ExecuteBrainAction(
         val executionMode: String,
         val recoveryJs: String? = null,

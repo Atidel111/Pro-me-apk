@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -889,6 +890,35 @@ fun BrowserScreen(
                 is BrowserCommand.ScanAndExtractLockerOffers -> {
                     triggerLockerScanAndHarvest()
                 }
+                is BrowserCommand.FillVerificationCode -> {
+                    activeTab.webView?.evaluateJavascript(
+                        AutomationScriptBuilder.buildOtpAutoFillScript(cmd.code, cmd.autoSubmit)
+                    ) { rawResult ->
+                        try {
+                            val unquoted = rawResult?.trim('"')
+                                ?.replace("\\\"", "\"")
+                                ?.replace("\\\\", "\\")
+                                .orEmpty()
+                            val obj = org.json.JSONObject(unquoted)
+                            val filled = obj.optBoolean("filled", false)
+                            if (filled) {
+                                val mode = obj.optString("mode", "single")
+                                val submitted = obj.optBoolean("submitted", false)
+                                val msg = if (submitted) {
+                                    "🔑 تم ملء كود التحقق (${cmd.code} - $mode) والضغط على زر التأكيد تلقائياً"
+                                } else {
+                                    "🔑 تم ملء كود التحقق (${cmd.code} - $mode) في الصفحة"
+                                }
+                                onHumanActionStatus?.invoke(msg)
+                            } else {
+                                val reason = obj.optString("reason", "unknown")
+                                onHumanActionStatus?.invoke("⚠️ لم يُعثر على حقل OTP حالياً ($reason)")
+                            }
+                        } catch (_: Exception) {
+                            onHumanActionStatus?.invoke("🔑 تم إرسال محاولة ملء كود التحقق (${cmd.code})")
+                        }
+                    }
+                }
                 is BrowserCommand.ExecuteBrainAction -> {
                     activeTab.webView?.let { wv ->
                         val safeMode = org.json.JSONObject.quote(cmd.executionMode.ifBlank { "normal" })
@@ -917,29 +947,27 @@ fun BrowserScreen(
     }
 
     Column(modifier = modifier.fillMaxSize().background(CpaBg)) {
-        // 1. Unified Compact Browser Navigation & Telemetry Bar (38.dp — frees ~90% of screen for WebView)
+        // 1. Unified Compact Browser Navigation & Telemetry Bar (48.dp min for accessible touch targets)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(38.dp)
+                .heightIn(min = 48.dp)
                 .background(CpaCard)
                 .border(0.5.dp, CpaBorder)
-                .padding(horizontal = 6.dp),
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             IconButton(
-                onClick = { activeTab.webView?.let { if (it.canGoBack()) it.goBack() } },
-                modifier = Modifier.size(28.dp)
+                onClick = { activeTab.webView?.let { if (it.canGoBack()) it.goBack() } }
             ) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = CpaText, modifier = Modifier.size(15.dp))
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = CpaText, modifier = Modifier.size(18.dp))
             }
 
             IconButton(
-                onClick = { activeTab.webView?.reload() },
-                modifier = Modifier.size(28.dp)
+                onClick = { activeTab.webView?.reload() }
             ) {
-                Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = CpaText, modifier = Modifier.size(15.dp))
+                Icon(Icons.Default.Refresh, contentDescription = "Reload", tint = CpaText, modifier = Modifier.size(18.dp))
             }
 
             // Read-Only Active Task URL Pill (Links are added & launched exclusively from Tasks screen)

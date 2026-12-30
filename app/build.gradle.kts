@@ -109,15 +109,14 @@ dependencies {
   // implementation(libs.coil.compose)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
-  // Uncomment to use Firestore:
-  // implementation(libs.firebase.firestore)
+  implementation(libs.firebase.firestore)
 
   // Uncomment ALL FOUR of the following dependencies together to use Firebase Auth and Google
   // Sign-In via Credential Manager:
-  // implementation(libs.firebase.auth)
-  // implementation(libs.androidx.credentials)
-  // implementation(libs.androidx.credentials.play.services)
-  // implementation(libs.googleid)
+  implementation(libs.firebase.auth)
+  implementation(libs.androidx.credentials)
+  implementation(libs.androidx.credentials.play.services)
+  implementation(libs.googleid)
   implementation(libs.firebase.appcheck.recaptcha)
   implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
@@ -147,3 +146,32 @@ dependencies {
 ksp {
   arg("room.schemaLocation", "$projectDir/schemas")
 }
+
+tasks.register("copyDebugApkToProjectRoot") {
+  group = "build"
+  description = "Builds the debug APK and copies it to the project root as app-debug.apk"
+  dependsOn("assembleDebug")
+
+  val primaryApk = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
+  val nestedApk = layout.buildDirectory.file("outputs/apk/apk/debug/app-debug.apk")
+  val destinationApk = rootProject.layout.projectDirectory.file("app-debug.apk")
+
+  outputs.file(destinationApk)
+  outputs.upToDateWhen { false }
+
+  doLast {
+    val nestedFile = nestedApk.get().asFile
+    val primaryFile = primaryApk.get().asFile
+    val sourceFile = when {
+      nestedFile.exists() -> nestedFile
+      primaryFile.exists() -> primaryFile
+      else -> throw GradleException(
+        "Debug APK not found at ${nestedFile.path} or ${primaryFile.path}"
+      )
+    }
+    val destFile = destinationApk.asFile
+    sourceFile.copyTo(destFile, overwrite = true)
+    logger.lifecycle("Copied debug APK from ${sourceFile.path} to ${destFile.path} (${destFile.length()} bytes)")
+  }
+}
+

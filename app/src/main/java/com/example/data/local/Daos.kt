@@ -55,6 +55,9 @@ interface EmailDao {
     @Query("SELECT * FROM emails ORDER BY id ASC")
     fun getAllEmails(): Flow<List<EmailItem>>
 
+    @Query("SELECT * FROM emails ORDER BY id ASC")
+    suspend fun getAllEmailsList(): List<EmailItem>
+
     @Query("SELECT COUNT(*) FROM emails")
     fun getEmailCount(): Flow<Int>
 
@@ -78,6 +81,9 @@ interface EmailDao {
 interface ScriptDao {
     @Query("SELECT * FROM scripts ORDER BY createdAt ASC")
     fun getAllScripts(): Flow<List<ScriptItem>>
+
+    @Query("SELECT * FROM scripts ORDER BY createdAt ASC")
+    suspend fun getAllScriptsList(): List<ScriptItem>
 
     @Query("SELECT * FROM scripts WHERE enabled = 1")
     suspend fun getActiveScripts(): List<ScriptItem>

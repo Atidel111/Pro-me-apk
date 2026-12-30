@@ -18,13 +18,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.ListAlt
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Settings
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -57,10 +59,11 @@ import com.example.ui.theme.CpaTextMuted
 fun MainNavigation(
     selectedTab: ScreenTab,
     onTabSelected: (ScreenTab) -> Unit,
+    tempMailCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val tabs: List<Pair<ScreenTab, ImageVector>> = listOf(
-        Pair(ScreenTab.TASKS, Icons.Default.ListAlt),
+        Pair(ScreenTab.TASKS, Icons.AutoMirrored.Filled.ListAlt),
         Pair(ScreenTab.BROWSER, Icons.Default.Language),
         Pair(ScreenTab.NETWORK, Icons.Default.SwapVert),
         Pair(ScreenTab.SHIELD, Icons.Default.Shield),
@@ -70,6 +73,7 @@ fun MainNavigation(
         Pair(ScreenTab.INFO, Icons.Default.Badge),
         Pair(ScreenTab.PROXIES, Icons.Default.Router),
         Pair(ScreenTab.EMAILS, Icons.Default.Email),
+        Pair(ScreenTab.TEMP_MAIL, Icons.Default.MarkEmailUnread),
         Pair(ScreenTab.SCRIPTS, Icons.Default.Code),
         Pair(ScreenTab.STATS, Icons.Default.Assessment),
         Pair(ScreenTab.SETTINGS, Icons.Default.Settings),
@@ -95,8 +99,10 @@ fun MainNavigation(
             tabs.forEach { (tab, icon) ->
                 val isSelected = tab == selectedTab
                 val isNetwork = tab == ScreenTab.NETWORK
+                val isTempMail = tab == ScreenTab.TEMP_MAIL
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isSelected) CpaPrimaryDim else CpaCardElevated)
                         .border(
@@ -133,6 +139,21 @@ fun MainNavigation(
                             ) {
                                 Text(
                                     text = if (netStats.totalCount > 999) "999+" else netStats.totalCount.toString(),
+                                    color = CpaPrimary,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else if (isTempMail && tempMailCount > 0) {
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(CpaPrimary.copy(alpha = 0.22f))
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = if (tempMailCount > 99) "99+" else tempMailCount.toString(),
                                     color = CpaPrimary,
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold

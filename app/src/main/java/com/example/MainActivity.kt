@@ -38,7 +38,10 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.model.AppSettings
 import com.example.service.ExtractedPlanResult
 import com.example.service.TaskCategoryPlanner
@@ -57,6 +60,7 @@ import com.example.ui.screens.ScriptsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StatsScreen
 import com.example.ui.screens.TaskScreen
+import com.example.ui.auth.authStateFlow
 import com.example.ui.theme.CpaBg
 import com.example.ui.theme.MyApplicationTheme
 import java.io.ByteArrayInputStream
@@ -88,7 +92,7 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {}
         setContent {
             MyApplicationTheme {
-                CpaAutomatorApp()
+                AppAuthGate()
             }
         }
     }
@@ -986,7 +990,64 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun CpaAutomatorApp(vm: AppViewModel = viewModel()) {
+fun AppAuthGate() {
+    val auth = remember { com.google.firebase.auth.FirebaseAuth.getInstance() }
+    val currentUser by remember(auth) { auth.authStateFlow() }
+        .collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val user = currentUser
+    if (user == null) {
+        com.example.ui.auth.AuthScreen(onAuthSuccess = {})
+    } else {
+        androidx.compose.runtime.key(user.uid) {
+            CpaAutomatorApp(
+                currentUserId = user.uid,
+                userEmail = user.email.orEmpty(),
+                userDisplayName = user.displayName.orEmpty()
+            )
+        }
+    }
+}
+
+@Composable
+fun CpaAutomatorApp(
+    vm: AppViewModel = viewModel(),
+    currentUserId: String = "",
+    userEmail: String = "",
+    userDisplayName: String = ""
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val appScope = androidx.compose.runtime.rememberCoroutineScope()
+    val credentialManager = remember(context) { androidx.credentials.CredentialManager.create(context) }
+    val cloudVm: com.example.ui.CloudSyncViewModel? = if (currentUserId.isNotBlank()) {
+        viewModel(
+            key = currentUserId,
+            factory = viewModelFactory {
+                initializer {
+                    val app = checkNotNull(this[androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) {
+                        "APPLICATION_KEY missing"
+                    }
+                    val dbId = app.getString(R.string.firestore_database_id)
+                    val db = com.google.firebase.firestore.FirebaseFirestore.getInstance(dbId)
+                    com.example.ui.CloudSyncViewModel(
+                        repository = com.example.data.remote.CloudSyncRepository(db),
+                        currentUserId = currentUserId
+                    )
+                }
+            }
+        )
+    } else {
+        null
+    }
+    androidx.compose.runtime.DisposableEffect(vm, cloudVm) {
+        vm.onLocalDataChanged = cloudVm?.let { cv ->
+            { cv.scheduleAutoBackup { vm.exportLocalBackupSnapshot() } }
+        }
+        onDispose {
+            vm.onLocalDataChanged = null
+        }
+    }
+    val cloudSummary = cloudVm?.cloudSummaryState?.collectAsState()?.value
+    val cloudSyncAction = cloudVm?.syncAction?.collectAsState()?.value
     val currentTab by vm.currentTab.collectAsState()
     val automationState by vm.automationState.collectAsState()
     val extractedInfo by vm.extractedInfo.collectAsState()
@@ -1006,6 +1067,7 @@ fun CpaAutomatorApp(vm: AppViewModel = viewModel()) {
     val aiConsole by vm.aiConsole.collectAsState()
     val agentState by vm.agentState.collectAsState()
     val agentHistory by vm.agentHistory.collectAsState()
+    val tempMailState by vm.tempMailState.collectAsState()
 
     var browserInitialized by remember { mutableStateOf(true) }
     val isBrowserTab = (currentTab == ScreenTab.BROWSER)
@@ -1031,7 +1093,8 @@ fun CpaAutomatorApp(vm: AppViewModel = viewModel()) {
         bottomBar = {
             MainNavigation(
                 selectedTab = currentTab,
-                onTabSelected = { vm.selectTab(it) }
+                onTabSelected = { vm.selectTab(it) },
+                tempMailCount = tempMailState.messages.size
             )
         },
         modifier = Modifier.fillMaxSize()
@@ -1215,6 +1278,27 @@ fun CpaAutomatorApp(vm: AppViewModel = viewModel()) {
                     onDeleteEmail = { vm.deleteEmail(it) },
                     onClearAll = { vm.clearAllEmails() }
                 )
+                ScreenTab.TEMP_MAIL -> {
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        if (tempMailState.domains.isEmpty() && !tempMailState.isLoadingDomains) {
+                            vm.refreshTempMailDomains()
+                        }
+                    }
+                    com.example.ui.screens.TempMailScreen(
+                        state = tempMailState,
+                        identity = identity,
+                        onRefreshDomains = { vm.refreshTempMailDomains() },
+                        onSelectDomain = { vm.selectTempMailDomain(it) },
+                        onCreateInbox = { vm.createTempMailFromIdentity() },
+                        onCheckInbox = { vm.checkTempMailInbox(silent = false) },
+                        onSyncEmailToIdentity = { vm.syncTempMailToIdentity(it) },
+                        onFillOtpInBrowser = { vm.fillOtpInBrowser(it, autoSwitchTab = true) },
+                        onActivateLink = { url, openInBrowser -> vm.activateTempMailLink(url, openInBrowser) },
+                        onToggleAutoPoll = { vm.setTempMailAutoPoll(it) },
+                        onToggleAutoFillOtp = { vm.setTempMailAutoFillOtp(it) },
+                        onToggleAutoActivate = { vm.setTempMailAutoActivate(it) }
+                    )
+                }
                 ScreenTab.STATS -> StatsScreen(
                     stats = stats,
                     tasks = tasks,
@@ -1224,7 +1308,27 @@ fun CpaAutomatorApp(vm: AppViewModel = viewModel()) {
                 ScreenTab.SETTINGS -> SettingsScreen(
                     currentSettings = settings,
                     onSaveSettings = { vm.updateSettings(it) },
-                    onTestCpa = { callback -> vm.testCpaConnection(callback) }
+                    onTestCpa = { callback -> vm.testCpaConnection(callback) },
+                    cloudUserEmail = userEmail,
+                    cloudUserName = userDisplayName,
+                    cloudSummaryState = cloudSummary,
+                    cloudSyncAction = cloudSyncAction,
+                    onCloudBackup = cloudVm?.let { cv ->
+                        { cv.backupNow { vm.exportLocalBackupSnapshot() } }
+                    },
+                    onCloudRestore = cloudVm?.let { cv ->
+                        {
+                            cv.restoreNow(settings) { snapshot ->
+                                vm.applyCloudBackupSnapshot(snapshot)
+                            }
+                        }
+                    },
+                    onSignOut = {
+                        com.example.ui.auth.signOutUser(
+                            credentialManager = credentialManager,
+                            scope = appScope
+                        )
+                    }
                 )
                 ScreenTab.LOGS -> LogsScreen(
                     logs = logs,

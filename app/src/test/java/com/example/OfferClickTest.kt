@@ -123,7 +123,7 @@ class OfferClickTest {
         val script = AutomationScriptBuilder.buildCpaLockerDetectorAndActivatorScript()
 
         assertTrue(script.contains("var triggerAttempts = 0"))
-        assertTrue(script.contains("triggerAttempts < 20"))
+        assertTrue(script.contains("triggerAttempts < 18"))
         assertTrue(script.contains("clearInterval(triggerTimer)"))
     }
 
@@ -138,7 +138,7 @@ class OfferClickTest {
         assertTrue(script.contains("window.AndroidBridge.onOfferClickedInNewTab"))
         assertTrue(script.contains("MutationObserver"))
         assertTrue(script.contains("window.__cpa_locker_poll_interval"))
-        assertTrue(script.contains("waiting_for_locker_offers"))
+        assertTrue(script.contains("smart_human_locker_watcher_active"))
     }
 
     @Test

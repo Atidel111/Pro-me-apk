@@ -207,16 +207,16 @@ fun InfoScreen(
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace
                         )
-                        IconButton(onClick = { showPassword = !showPassword }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { showPassword = !showPassword }) {
                             Icon(
                                 imageVector = if (showPassword) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 contentDescription = "Toggle Password",
                                 tint = CpaTextMuted,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                        IconButton(onClick = { copyToClipboard("Password", identity.password) }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = CpaPrimary, modifier = Modifier.size(14.dp))
+                        IconButton(onClick = { copyToClipboard("Password", identity.password) }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = CpaPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -251,16 +251,16 @@ fun InfoScreen(
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace
                         )
-                        IconButton(onClick = { showCardNumber = !showCardNumber }, modifier = Modifier.size(28.dp)) {
+                        IconButton(onClick = { showCardNumber = !showCardNumber }) {
                             Icon(
                                 imageVector = if (showCardNumber) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                 contentDescription = "Toggle Card Number",
                                 tint = CpaTextMuted,
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
-                        IconButton(onClick = { copyToClipboard("Card Number", identity.cardNumber.replace(" ", "")) }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = CpaPrimary, modifier = Modifier.size(14.dp))
+                        IconButton(onClick = { copyToClipboard("Card Number", identity.cardNumber.replace(" ", "")) }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy", tint = CpaPrimary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -338,8 +338,8 @@ fun InfoRow(
                 fontFamily = if (isMonospace) FontFamily.Monospace else FontFamily.Default
             )
             if (onCopy != null) {
-                IconButton(onClick = onCopy, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy $label", tint = CpaPrimary, modifier = Modifier.size(14.dp))
+                IconButton(onClick = onCopy) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Copy $label", tint = CpaPrimary, modifier = Modifier.size(16.dp))
                 }
             }
         }

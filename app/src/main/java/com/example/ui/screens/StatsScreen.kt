@@ -24,16 +24,23 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.TrendingUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,11 +79,13 @@ fun StatsScreen(
     val totalRuns = stats.size
     val totalLeads = stats.count { it.leadDetected }
     val conversionRate = if (totalRuns > 0) (totalLeads.toFloat() / totalRuns * 100) else 0f
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
-            .background(CpaBg),
+            .background(CpaBg)
+            .testTag("stats_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -237,9 +246,10 @@ fun StatsScreen(
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     OutlinedButton(
-                        onClick = onClearStats,
+                        onClick = { showResetConfirm = true },
                         border = androidx.compose.foundation.BorderStroke(1.dp, CpaError.copy(alpha = 0.4f)),
-                        shape = RoundedCornerShape(8.dp)
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("reset_stats_button")
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "Clear", tint = CpaError, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -417,6 +427,37 @@ fun StatsScreen(
         item {
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = CpaCard,
+            title = { Text("تأكيد مسح الإحصائيات", color = CpaText, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "سيتم مسح جميع سجلات التشغيل والتحويلات ($totalRuns سجل). هل تريد المتابعة؟",
+                    color = CpaTextMuted,
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showResetConfirm = false
+                        onClearStats()
+                    },
+                    modifier = Modifier.testTag("confirm_reset_stats_button")
+                ) {
+                    Text("مسح", color = CpaError, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("إلغاء", color = CpaPrimary)
+                }
+            }
+        )
     }
 }
 

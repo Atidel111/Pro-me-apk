@@ -34,6 +34,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -114,7 +116,7 @@ fun LogsScreen(
                     unfocusedContainerColor = CpaCard
                 ),
                 shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.weight(1f).height(46.dp)
+                modifier = Modifier.weight(1f).testTag("logs_search_input")
             )
 
             Spacer(modifier = Modifier.width(8.dp))
@@ -125,14 +127,20 @@ fun LogsScreen(
                         val t = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(l.timestamp))
                         "[$t] [${l.level.uppercase()}] ${l.taskName?.let { "($it) " } ?: ""}${l.message}"
                     }
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("App Logs", text))
-                    Toast.makeText(context, "Copied ${filteredLogs.size} logs to clipboard", Toast.LENGTH_SHORT).show()
+                    try {
+                        val safe = if (text.length > 350_000) text.take(350_000) + "\n...[truncated]" else text
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(ClipData.newPlainText("App Logs", safe))
+                        Toast.makeText(context, "Copied ${filteredLogs.size} logs to clipboard", Toast.LENGTH_SHORT).show()
+                    } catch (_: Throwable) {
+                        Toast.makeText(context, "Failed to copy logs to clipboard", Toast.LENGTH_SHORT).show()
+                    }
                 },
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
                     .background(CpaCard)
                     .border(1.dp, CpaBorder, RoundedCornerShape(8.dp))
+                    .testTag("logs_copy_button")
             ) {
                 Icon(Icons.Default.ContentCopy, contentDescription = "Copy Logs", tint = CpaPrimary)
             }
@@ -187,11 +195,13 @@ fun LogsScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (isSel) CpaPrimaryDim else CpaCard)
                         .border(1.dp, if (isSel) CpaPrimary else CpaBorder, RoundedCornerShape(6.dp))
                         .clickable { selectedFilter = lvl }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp)
+                        .testTag("logs_filter_$lvl"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(

@@ -520,25 +520,21 @@ fun ProxyPoolScreen(
                                         fetchFeedback = null
                                     }
                                 },
-                                modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     Icons.Default.ContentPaste,
                                     contentDescription = "Paste",
                                     tint = CpaPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                             if (urlInput.isNotBlank()) {
-                                IconButton(
-                                    onClick = { urlInput = "" },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
+                                IconButton(onClick = { urlInput = "" }) {
                                     Icon(
                                         Icons.Default.Close,
                                         contentDescription = "Clear",
                                         tint = CpaTextMuted,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(18.dp)
                                     )
                                 }
                             }
@@ -1143,15 +1139,12 @@ fun ProxyPoolScreen(
                         }
 
                         // Delete button
-                        IconButton(
-                            onClick = { onDeleteProxy(proxy) },
-                            modifier = Modifier.size(32.dp)
-                        ) {
+                        IconButton(onClick = { onDeleteProxy(proxy) }) {
                             Icon(
                                 Icons.Default.Delete,
                                 contentDescription = "Delete",
                                 tint = CpaTextMuted,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -1367,11 +1360,8 @@ fun ProxyPoolScreen(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 0.5.sp
                         )
-                        IconButton(
-                            onClick = { showAddSingleDialog = false },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(Icons.Default.Close, contentDescription = "Close", tint = CpaTextMuted, modifier = Modifier.size(16.dp))
+                        IconButton(onClick = { showAddSingleDialog = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = CpaTextMuted, modifier = Modifier.size(18.dp))
                         }
                     }
 
@@ -1396,10 +1386,9 @@ fun ProxyPoolScreen(
                                         quickPaste = clip.trim()
                                         parseAndFill(clip.trim())
                                     }
-                                },
-                                modifier = Modifier.size(24.dp)
+                                }
                             ) {
-                                Icon(Icons.Default.ContentPaste, contentDescription = "Paste", tint = CpaPrimary, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.ContentPaste, contentDescription = "Paste", tint = CpaPrimary, modifier = Modifier.size(18.dp))
                             }
                         },
                         colors = OutlinedTextFieldDefaults.colors(

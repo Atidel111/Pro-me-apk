@@ -229,8 +229,8 @@ fun EmailPoolScreen(
                         )
                     }
 
-                    IconButton(onClick = { onDeleteEmail(item) }, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Delete", tint = CpaTextDim, modifier = Modifier.size(14.dp))
+                    IconButton(onClick = { onDeleteEmail(item) }) {
+                        Icon(Icons.Default.Close, contentDescription = "Delete", tint = CpaTextDim, modifier = Modifier.size(16.dp))
                     }
                 }
             }

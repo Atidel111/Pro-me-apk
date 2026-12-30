@@ -2752,24 +2752,145 @@ true;
     // Pure browsing mode: No DOM pollution or injected elements on the webpage
   }
 
+  function smartHumanScrollTo(el) {
+    if (!el) return;
+    try {
+      var vh = window.innerHeight || document.documentElement.clientHeight || 720;
+      var vw = window.innerWidth || document.documentElement.clientWidth || 390;
+      var rect = el.getBoundingClientRect();
+      // Account for sticky top/bottom headers so target sits comfortably in the reading band
+      var safeTop = Math.min(84, vh * 0.14);
+      var safeBottom = vh - Math.min(84, vh * 0.14);
+      var inComfortBand = rect.top >= safeTop && rect.bottom <= safeBottom && rect.left >= 0 && rect.right <= vw;
+      if (inComfortBand) return;
+
+      var targetY = Math.max(0, window.scrollY + rect.top - (vh * 0.38));
+      var delta = targetY - window.scrollY;
+      var steps = Math.min(6, Math.max(2, Math.round(Math.abs(delta) / 180)));
+      var stepDelta = delta / steps;
+      for (var i = 1; i <= steps; i++) {
+        var jitter = (i < steps) ? Math.floor((Math.random() - 0.5) * 14) : 0;
+        var nextY = Math.max(0, Math.round(window.scrollY + stepDelta + jitter));
+        try {
+          window.dispatchEvent(new WheelEvent('wheel', { deltaY: stepDelta, bubbles: true, cancelable: true }));
+        } catch(we) {}
+        try {
+          window.scrollTo({ top: nextY, behavior: 'smooth' });
+        } catch(se) {
+          window.scrollTo(0, nextY);
+        }
+        try { window.dispatchEvent(new Event('scroll', { bubbles: true })); } catch(ev) {}
+      }
+      if (typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      }
+      // Also wake up lazy-loaded nested scroll containers if present
+      var parent = el.parentElement;
+      var depth = 0;
+      while (parent && parent !== document.body && depth < 5) {
+        depth++;
+        var cs = window.getComputedStyle ? window.getComputedStyle(parent) : null;
+        if (cs && (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && parent.scrollHeight > parent.clientHeight + 20) {
+          try {
+            var pRect = parent.getBoundingClientRect();
+            parent.scrollTop = Math.max(0, parent.scrollTop + (rect.top - pRect.top) - (parent.clientHeight * 0.35));
+            parent.dispatchEvent(new Event('scroll', { bubbles: true }));
+          } catch(pe) {}
+          break;
+        }
+        parent = parent.parentElement;
+      }
+    } catch(e) {
+      try { if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+    }
+  }
+
+  function normalizeValueForInput(element, rawValue) {
+    var strVal = String(rawValue);
+    try {
+      var type = String(element.type || '').toLowerCase();
+      if (type === 'number') {
+        strVal = strVal.replace(/[^\d.\-]/g, '');
+      } else if (type === 'tel') {
+        var maxLenTel = parseInt(element.getAttribute('maxlength') || '0', 10);
+        if (maxLenTel > 0 && strVal.length > maxLenTel) {
+          strVal = strVal.replace(/\D/g, '').slice(0, maxLenTel);
+        }
+      } else if (type === 'date') {
+        var iso = strVal.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+        if (iso) {
+          strVal = iso[1] + '-' + String(iso[2]).padStart(2, '0') + '-' + String(iso[3]).padStart(2, '0');
+        }
+      }
+      var maxLen = parseInt(element.getAttribute('maxlength') || '0', 10);
+      if (maxLen > 0 && maxLen < 200 && strVal.length > maxLen && type !== 'date') {
+        strVal = strVal.slice(0, maxLen);
+      }
+    } catch(e) {}
+    return strVal;
+  }
+
+  function selectSmartOption(selectEl, value) {
+    try {
+      var target = String(value || '').trim().toLowerCase();
+      if (!target || !selectEl.options) return false;
+      var bestIdx = -1;
+      for (var i = 0; i < selectEl.options.length; i++) {
+        var opt = selectEl.options[i];
+        var ov = String(opt.value || '').trim().toLowerCase();
+        var ot = String(opt.text || '').trim().toLowerCase();
+        if (ov === target || ot === target) { bestIdx = i; break; }
+        if (bestIdx === -1 && target.length >= 2 && (ot.indexOf(target) !== -1 || ov.indexOf(target) !== -1 || target.indexOf(ot) !== -1 && ot.length >= 2)) {
+          bestIdx = i;
+        }
+      }
+      if (bestIdx >= 0) {
+        selectEl.selectedIndex = bestIdx;
+        return true;
+      }
+    } catch(e) {}
+    return false;
+  }
+
   function setNativeValue(element, value) {
     if (!element || value === undefined || value === null) return;
     try {
-      var strVal = String(value);
+      smartHumanScrollTo(element);
+      var tag = String(element.tagName || '').toUpperCase();
+      if (element.isContentEditable && tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        try {
+          if (typeof element.focus === 'function') element.focus();
+          element.textContent = String(value);
+          element.dispatchEvent(new Event('input', { bubbles: true }));
+          element.dispatchEvent(new Event('change', { bubbles: true }));
+          element.dispatchEvent(new Event('blur', { bubbles: true }));
+          return;
+        } catch(ce) {}
+      }
+
+      if (tag === 'SELECT') {
+        if (!selectSmartOption(element, value)) {
+          var selSetter = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value')?.set;
+          if (selSetter) selSetter.call(element, String(value)); else element.value = String(value);
+        }
+        element.dispatchEvent(new Event('input', { bubbles: true }));
+        element.dispatchEvent(new Event('change', { bubbles: true }));
+        element.dispatchEvent(new Event('blur', { bubbles: true }));
+        return;
+      }
+
+      var strVal = normalizeValueForInput(element, value);
       var lastValue = element.value;
-      var prototype = element.tagName === 'INPUT' ? window.HTMLInputElement.prototype :
-                      element.tagName === 'SELECT' ? window.HTMLSelectElement.prototype :
-                      window.HTMLTextAreaElement.prototype;
+      var prototype = tag === 'INPUT' ? window.HTMLInputElement.prototype : window.HTMLTextAreaElement.prototype;
       var setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
 
       // Simulate realistic human focus & keystroke sequence when human typing simulation is active
-      if (window._cpaHumanConfig && window._cpaHumanConfig.enabled && window._cpaHumanConfig.typingSim && element.tagName !== 'SELECT') {
+      if (window._cpaHumanConfig && window._cpaHumanConfig.enabled && window._cpaHumanConfig.typingSim) {
         try {
           if (typeof element.focus === 'function') element.focus();
           element.dispatchEvent(new FocusEvent('focus', { bubbles: false }));
           element.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
-          // Simulate progressive keystroke events on a sample of characters so anti-bot key-listeners record authentic cadence
-          var sampleChars = strVal.slice(0, Math.min(strVal.length, 14));
+          var sampleChars = strVal.slice(0, Math.min(strVal.length, 16));
           var partial = '';
           for (var c = 0; c < sampleChars.length; c++) {
             var ch = sampleChars[c];
@@ -2793,7 +2914,7 @@ true;
       } else {
         element.value = strVal;
       }
-      // React 16+ input tracker update
+      // React 16+ / Vue / Angular input tracker update
       var tracker = element._valueTracker;
       if (tracker) {
         tracker.setValue(lastValue);
@@ -2813,11 +2934,15 @@ true;
     if (!el) return true;
     try {
       var rect = el.getBoundingClientRect();
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var vw = window.innerWidth || document.documentElement.clientWidth;
+      var safeTop = Math.min(64, vh * 0.12);
+      var safeBottom = vh - Math.min(64, vh * 0.12);
       return (
-        rect.top >= 0 &&
+        rect.top >= safeTop &&
         rect.left >= 0 &&
-        rect.bottom <= (window.innerHeight || document.documentElement.clientHeight) &&
-        rect.right <= (window.innerWidth || document.documentElement.clientWidth)
+        rect.bottom <= safeBottom &&
+        rect.right <= vw
       );
     } catch(e) { return true; }
   }
@@ -2825,9 +2950,7 @@ true;
   function triggerClick(el) {
     if (!el) return;
     try {
-      if (!isElementInViewport(el)) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
+      smartHumanScrollTo(el);
       if (el.disabled) el.disabled = false;
       if (el.removeAttribute) el.removeAttribute('disabled');
     } catch(e) {}
@@ -7541,6 +7664,137 @@ true;
   } catch(e) {}
 })();
 true;
+        """.trimIndent()
+    }
+
+    /**
+     * Smart OTP / Verification Code auto-fill script.
+     * Supports BOTH:
+     * 1) Split multi-box inputs (4-8 single-character OTP boxes)
+     * 2) Single verification input (autocomplete="one-time-code" or matching name/id/placeholder/label)
+     * Smoothly scrolls the target into view, fires React/Vue-safe native value setters + key events,
+     * and attempts to click the Verify / Confirm / Submit button automatically.
+     */
+    fun buildOtpAutoFillScript(rawCode: String, autoSubmit: Boolean = true): String {
+        val safeCode = org.json.JSONObject.quote(rawCode.trim())
+        return """
+(function() {
+  try {
+    var code = $safeCode;
+    var autoSubmit = ${if (autoSubmit) "true" else "false"};
+    if (!code) return JSON.stringify({ filled: false, reason: 'empty_code' });
+
+    function isVisible(el) {
+      if (!el) return false;
+      var style = window.getComputedStyle ? window.getComputedStyle(el) : null;
+      if (style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity || '1') < 0.05)) return false;
+      var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+      return !!(r && r.width > 8 && r.height > 8);
+    }
+
+    function setReactVal(el, val) {
+      var prev = el.value;
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set;
+      try { if (typeof el.focus === 'function') el.focus(); } catch(_) {}
+      try { el.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); } catch(_) {}
+      if (setter) setter.call(el, String(val)); else el.value = String(val);
+      if (el._valueTracker) {
+        try { el._valueTracker.setValue(prev); } catch(_) {}
+      }
+      var lastCh = String(val).slice(-1);
+      var kc = lastCh ? lastCh.charCodeAt(0) : 0;
+      try { el.dispatchEvent(new KeyboardEvent('keydown', { key: lastCh, keyCode: kc, which: kc, bubbles: true })); } catch(_) {}
+      try { el.dispatchEvent(new InputEvent('input', { data: String(val), inputType: 'insertText', bubbles: true })); } catch(_) {
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      try { el.dispatchEvent(new KeyboardEvent('keyup', { key: lastCh, keyCode: kc, which: kc, bubbles: true })); } catch(_) {}
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+
+    function clickVerifyButton(anchorEl) {
+      if (!autoSubmit) return false;
+      var scope = (anchorEl && anchorEl.closest && anchorEl.closest('form, [role="dialog"], section, main')) || document;
+      var btns = scope.querySelectorAll('button, input[type="submit"], input[type="button"], [role="button"], a');
+      var re = /(verify|confirm|submit|continue|next|validate|activate|done|proceed|تحقق|تأكيد|تفعيل|إرسال|متابعة)/i;
+      for (var i = 0; i < btns.length; i++) {
+        var b = btns[i];
+        if (!isVisible(b) || b.disabled) continue;
+        var label = String(b.innerText || b.value || b.getAttribute('aria-label') || '').trim();
+        if (re.test(label) && label.length < 48) {
+          try { b.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+          b.click();
+          return true;
+        }
+      }
+      return false;
+    }
+
+    var allInputs = Array.prototype.slice.call(document.querySelectorAll('input')).filter(function(el) {
+      var t = String(el.type || 'text').toLowerCase();
+      return ['hidden', 'checkbox', 'radio', 'button', 'submit', 'reset', 'file', 'image', 'range', 'color'].indexOf(t) === -1 && isVisible(el) && !el.disabled && !el.readOnly;
+    });
+
+    // 1. Detect split multi-box OTP inputs (maxlength="1" groups of length 4..8)
+    var splitBoxes = allInputs.filter(function(el) {
+      var ml = parseInt(el.getAttribute('maxlength') || '0', 10);
+      var hint = (el.name + ' ' + el.id + ' ' + (el.className || '') + ' ' + (el.getAttribute('aria-label') || '') + ' ' + (el.getAttribute('autocomplete') || '')).toLowerCase();
+      return ml === 1 && (/otp|code|pin|digit|verify|token|pass|auth|2fa|char|box/.test(hint) || el.getBoundingClientRect().width < 72);
+    });
+
+    if (splitBoxes.length >= 4 && splitBoxes.length <= 8 && code.length >= splitBoxes.length) {
+      try { splitBoxes[0].scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+      for (var j = 0; j < splitBoxes.length; j++) {
+        setReactVal(splitBoxes[j], code.charAt(j));
+      }
+      var submittedSplit = clickVerifyButton(splitBoxes[splitBoxes.length - 1]);
+      return JSON.stringify({ filled: true, mode: 'split', boxes: splitBoxes.length, submitted: submittedSplit });
+    }
+
+    // 2. Detect single OTP / verification code input
+    var otpPattern = /(one[-_\s]?time[-_\s]?code|\botp\b|verification|verify|verif|confirm.*code|security.*code|access.*code|auth.*code|passcode|\bpin\b|\bcode\b|\btoken\b|2fa|mfa|كود|رمز|تحقق|تفعيل)/i;
+    var best = null;
+    var bestScore = -1;
+    for (var k = 0; k < allInputs.length; k++) {
+      var inp = allInputs[k];
+      var labelTxt = '';
+      try {
+        if (inp.id) {
+          var lb = document.querySelector('label[for="' + inp.id + '"]');
+          if (lb) labelTxt = lb.innerText || '';
+        }
+        if (!labelTxt && inp.closest) {
+          var wrapLb = inp.closest('label');
+          if (wrapLb) labelTxt = wrapLb.innerText || '';
+        }
+      } catch(_) {}
+      var auto = String(inp.getAttribute('autocomplete') || '').toLowerCase();
+      var meta = [inp.name, inp.id, inp.placeholder, inp.getAttribute('aria-label'), inp.className, labelTxt].join(' ');
+      var score = 0;
+      if (auto === 'one-time-code') score += 10;
+      if (otpPattern.test(meta)) score += 6;
+      if (String(inp.inputMode || inp.getAttribute('inputmode') || '').toLowerCase() === 'numeric') score += 2;
+      if (String(inp.type || '').toLowerCase() === 'number') score += 1;
+      var ml = parseInt(inp.getAttribute('maxlength') || '0', 10);
+      if (ml >= 4 && ml <= 8) score += 2;
+      if (score > bestScore && score >= 5) {
+        bestScore = score;
+        best = inp;
+      }
+    }
+
+    if (best) {
+      try { best.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch(_) {}
+      setReactVal(best, code);
+      try { best.dispatchEvent(new Event('blur', { bubbles: true })); } catch(_) {}
+      var submittedSingle = clickVerifyButton(best);
+      return JSON.stringify({ filled: true, mode: 'single', submitted: submittedSingle });
+    }
+
+    return JSON.stringify({ filled: false, reason: 'otp_input_not_found' });
+  } catch (err) {
+    return JSON.stringify({ filled: false, reason: String(err && err.message || err) });
+  }
+})();
         """.trimIndent()
     }
 }

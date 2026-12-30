@@ -276,13 +276,10 @@ fun TemplatesScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        IconButton(
-                            onClick = { showLiveActionMap = !showLiveActionMap },
-                            modifier = Modifier.size(20.dp)
-                        ) {
+                        IconButton(onClick = { showLiveActionMap = !showLiveActionMap }) {
                             Icon(
                                 imageVector = if (showLiveActionMap) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
+                                contentDescription = if (showLiveActionMap) "إخفاء" else "عرض",
                                 tint = CpaTextDim
                             )
                         }
@@ -347,13 +344,13 @@ fun TemplatesScreen(
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = CpaTextDim, modifier = Modifier.size(16.dp)) },
             trailingIcon = {
                 if (searchQuery.isNotBlank()) {
-                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "مسح", tint = CpaTextDim, modifier = Modifier.size(14.dp))
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "مسح", tint = CpaTextDim, modifier = Modifier.size(16.dp))
                     }
                 }
             },
             singleLine = true,
-            modifier = Modifier.fillMaxWidth().height(46.dp),
+            modifier = Modifier.fillMaxWidth(),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = CpaCard,
                 unfocusedContainerColor = CpaCard,
@@ -644,24 +641,29 @@ fun TemplateItemCard(
                         Text("⏱️ ~${String.format("%.1f", estimatedSeconds)}ث", color = CpaTextDim, fontSize = 9.sp)
                     }
                 }
+            }
 
-                // Action Buttons
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconButton(onClick = onExecute, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل واختبار فوري", tint = CpaSuccess, modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onClone, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "نسخ القالب", tint = CpaTextDim, modifier = Modifier.size(15.dp))
-                    }
-                    IconButton(onClick = onExport, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Share, contentDescription = "تصدير JSON", tint = CpaAccent, modifier = Modifier.size(14.dp))
-                    }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "تعديل", tint = CpaPrimary, modifier = Modifier.size(15.dp))
-                    }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Default.Delete, contentDescription = "حذف", tint = CpaError, modifier = Modifier.size(15.dp))
-                    }
+            Spacer(modifier = Modifier.height(6.dp))
+            // Full-width Action Buttons row with 48.dp accessible touch targets
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onExecute) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = "تشغيل واختبار فوري", tint = CpaSuccess, modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onClone) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "نسخ القالب", tint = CpaTextDim, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = onExport) {
+                    Icon(Icons.Default.Share, contentDescription = "تصدير JSON", tint = CpaAccent, modifier = Modifier.size(16.dp))
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "تعديل", tint = CpaPrimary, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "حذف", tint = CpaError, modifier = Modifier.size(17.dp))
                 }
             }
 
@@ -817,7 +819,7 @@ fun PresetLibraryDialog(
                             Text("قوالب احترافية مجهزة ومختبرة لعروض CPA", color = CpaTextDim, fontSize = 9.5.sp)
                         }
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = CpaTextDim)
                     }
                 }
@@ -952,7 +954,7 @@ fun WorkTemplateEditorDialog(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = CpaTextDim)
                     }
                 }
@@ -1084,8 +1086,7 @@ fun WorkTemplateEditorDialog(
                                                 steps[index] = prev
                                             }
                                         },
-                                        enabled = index > 0,
-                                        modifier = Modifier.size(22.dp)
+                                        enabled = index > 0
                                     ) {
                                         Icon(Icons.Default.KeyboardArrowUp, contentDescription = "تحريك لأعلى", tint = if (index > 0) CpaText else CpaTextDim)
                                     }
@@ -1098,16 +1099,12 @@ fun WorkTemplateEditorDialog(
                                                 steps[index] = next
                                             }
                                         },
-                                        enabled = index < steps.size - 1,
-                                        modifier = Modifier.size(22.dp)
+                                        enabled = index < steps.size - 1
                                     ) {
                                         Icon(Icons.Default.KeyboardArrowDown, contentDescription = "تحريك لأسفل", tint = if (index < steps.size - 1) CpaText else CpaTextDim)
                                     }
                                     // Delete
-                                    IconButton(
-                                        onClick = { steps.removeAt(index) },
-                                        modifier = Modifier.size(22.dp)
-                                    ) {
+                                    IconButton(onClick = { steps.removeAt(index) }) {
                                         Icon(Icons.Default.Delete, contentDescription = "حذف الخطوة", tint = CpaError)
                                     }
                                 }
@@ -1350,7 +1347,7 @@ fun ImportJsonDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("استيراد قالب عمل من JSON", color = CpaText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = CpaTextDim)
                     }
                 }
@@ -1432,7 +1429,7 @@ fun ExportJsonDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("تصدير كود JSON للقالب", color = CpaText, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "إغلاق", tint = CpaTextDim)
                     }
                 }

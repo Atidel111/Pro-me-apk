@@ -38,6 +38,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -755,11 +756,12 @@ fun TaskCard(
                 // Quick Run in Browser Button
                 Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(6.dp))
                         .background(if (isCurrentlyExecuting) CpaPrimaryDim else CpaCardElevated)
                         .border(1.dp, if (isCurrentlyExecuting) CpaPrimary else CpaBorder, RoundedCornerShape(6.dp))
                         .clickable { onRun() }
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -781,8 +783,9 @@ fun TaskCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable { onOptimize() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.AutoAwesome, contentDescription = "Optimize", tint = CpaPrimary, modifier = Modifier.size(13.dp))
@@ -790,12 +793,11 @@ fun TaskCard(
                         Text("تحسين", color = CpaPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable { onEdit() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit", tint = CpaTextDim, modifier = Modifier.size(13.dp))
@@ -803,12 +805,11 @@ fun TaskCard(
                         Text("Edit", color = CpaTextDim, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clickable { onDelete() }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = CpaError, modifier = Modifier.size(13.dp))
